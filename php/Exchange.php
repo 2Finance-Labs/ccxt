@@ -429,6 +429,7 @@ class Exchange {
         'poloniex',
         'tokocrypto',
         'toobit',
+        'twofinance',
         'upbit',
         'weex',
         'whitebit',

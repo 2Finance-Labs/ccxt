@@ -182,6 +182,7 @@ from ccxt.phemex import phemex                                        # noqa: F4
 from ccxt.poloniex import poloniex                                    # noqa: F401
 from ccxt.tokocrypto import tokocrypto                                # noqa: F401
 from ccxt.toobit import toobit                                        # noqa: F401
+from ccxt.twofinance import twofinance                                # noqa: F401
 from ccxt.upbit import upbit                                          # noqa: F401
 from ccxt.weex import weex                                            # noqa: F401
 from ccxt.whitebit import whitebit                                    # noqa: F401
@@ -290,6 +291,7 @@ exchanges = [
     'poloniex',
     'tokocrypto',
     'toobit',
+    'twofinance',
     'upbit',
     'weex',
     'whitebit',

@@ -142,6 +142,7 @@ import phemex from  './src/phemex.js'
 import poloniex from  './src/poloniex.js'
 import tokocrypto from  './src/tokocrypto.js'
 import toobit from  './src/toobit.js'
+import twofinance from  './src/twofinance.js'
 import upbit from  './src/upbit.js'
 import weex from  './src/weex.js'
 import whitebit from  './src/whitebit.js'
@@ -331,6 +332,7 @@ const exchanges = {
     'poloniex':               poloniex,
     'tokocrypto':             tokocrypto,
     'toobit':                 toobit,
+    'twofinance':             twofinance,
     'upbit':                  upbit,
     'weex':                   weex,
     'whitebit':               whitebit,
@@ -664,6 +666,7 @@ export {
     poloniex,
     tokocrypto,
     toobit,
+    twofinance,
     upbit,
     weex,
     whitebit,

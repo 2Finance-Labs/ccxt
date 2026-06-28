@@ -162,6 +162,7 @@ from ccxt.async_support.phemex import phemex                                    
 from ccxt.async_support.poloniex import poloniex                                # noqa: F401
 from ccxt.async_support.tokocrypto import tokocrypto                            # noqa: F401
 from ccxt.async_support.toobit import toobit                                    # noqa: F401
+from ccxt.async_support.twofinance import twofinance                            # noqa: F401
 from ccxt.async_support.upbit import upbit                                      # noqa: F401
 from ccxt.async_support.weex import weex                                        # noqa: F401
 from ccxt.async_support.whitebit import whitebit                                # noqa: F401
@@ -270,6 +271,7 @@ exchanges = [
     'poloniex',
     'tokocrypto',
     'toobit',
+    'twofinance',
     'upbit',
     'weex',
     'whitebit',
