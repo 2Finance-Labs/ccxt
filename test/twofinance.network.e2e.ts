@@ -6,11 +6,22 @@ const baseURL = process.env.TWO_FINANCE_CCXT_E2E_URL;
 if (!baseURL) {
     throw new Error ('TWO_FINANCE_CCXT_E2E_URL is required');
 }
+const marketSymbol = process.env.TWO_FINANCE_CCXT_E2E_MARKET;
+if (!marketSymbol) {
+    throw new Error ('TWO_FINANCE_CCXT_E2E_MARKET is required');
+}
 const matchEngineWsURL = process.env.TWO_FINANCE_MATCH_ENGINE_WS_URL;
+const writeEnabled = process.env.TWO_FINANCE_CCXT_E2E_ENABLE_WRITES === 'true';
+const orderAmount = Number (process.env.TWO_FINANCE_CCXT_E2E_ORDER_AMOUNT || '0.1');
+const orderPrice = Number (process.env.TWO_FINANCE_CCXT_E2E_ORDER_PRICE || '50000');
+const apiKey = process.env.TWO_FINANCE_CCXT_E2E_API_KEY;
+const secret = process.env.TWO_FINANCE_CCXT_E2E_SECRET;
+const accountId = process.env.TWO_FINANCE_CCXT_E2E_ACCOUNT_ID;
+const credentialsConfigured = apiKey !== undefined && secret !== undefined && accountId !== undefined;
 
 const exchange = new twofinance ({
-    apiKey: process.env.TWO_FINANCE_CCXT_E2E_API_KEY || 'test-key',
-    secret: process.env.TWO_FINANCE_CCXT_E2E_SECRET || 'test-secret',
+    apiKey,
+    secret,
     urls: {
         api: {
             public: baseURL,
@@ -23,7 +34,7 @@ const exchange = new twofinance ({
     options: {
         orderTransport: matchEngineWsURL ? 'websocket' : 'rest',
         orderWsTimeout: 5000,
-        accountId: process.env.TWO_FINANCE_CCXT_E2E_ACCOUNT_ID || 'acct-1',
+        accountId,
     },
 });
 exchange.fetchImplementation = fetch;
@@ -45,73 +56,85 @@ async function eventually<T> (fn: () => Promise<T>, predicate: (value: T) => boo
 }
 
 const markets = await exchange.fetchMarkets ();
-assert.equal (markets[0].symbol, 'BTC/USDT');
+const selectedMarket = markets.find ((item) => item.symbol === marketSymbol);
+assert.ok (selectedMarket, `${marketSymbol} was not returned by fetchMarkets`);
+assert.equal (selectedMarket.active, true);
+assert.equal (selectedMarket.precision.amount, 6);
+assert.equal (selectedMarket.precision.price, 6);
 
-const trades = await exchange.fetchTrades ('BTC/USDT');
-assert.equal (trades[0].id, 'trade-1');
-assert.equal (trades[0].price, 50000);
-assert.equal (trades[0].amount, 0.1);
+const trades = await exchange.fetchTrades (marketSymbol);
+assert.ok (trades.every ((trade) => trade.symbol === marketSymbol));
 
-const myTrades = await exchange.fetchMyTrades ('BTC/USDT');
-assert.equal (myTrades[0].id, 'trade-1');
+const ohlcv = await exchange.fetchOHLCV (marketSymbol, '1m');
+assert.ok (ohlcv.every ((candle) => candle.length === 6));
 
-const ohlcv = await exchange.fetchOHLCV ('BTC/USDT', '1m');
-assert.equal (ohlcv.length, 1);
-assert.equal (ohlcv[0][4], 50000);
-assert.equal (ohlcv[0][5], 0.1);
+if (credentialsConfigured) {
+    const myTrades = await exchange.fetchMyTrades (marketSymbol);
+    assert.ok (myTrades.every ((trade) => trade.symbol === marketSymbol));
+    const balance = await exchange.fetchBalance ();
+    assert.ok (balance[selectedMarket.base] !== undefined);
+    assert.ok (balance[selectedMarket.quote] !== undefined);
+}
 
-const balance = await exchange.fetchBalance ();
-assert.equal (balance.BTC.free, 1);
-assert.equal (balance.USDT.used, 5000);
+const initialOrderBook = await exchange.fetchOrderBook (marketSymbol);
+assert.equal (initialOrderBook.symbol, marketSymbol);
 
-const created = await exchange.createOrder ('BTC/USDT', 'limit', 'buy', 0.1, 50000, { clientOrderId: 'network-e2e-client-1' });
-assert.equal (created.clientOrderId, 'network-e2e-client-1');
-assert.equal (created.status, 'open');
+if (writeEnabled) {
+    if (!credentialsConfigured) {
+        throw new Error ('write E2E requires explicit API key, secret and test account ID');
+    }
+    const created = await exchange.createOrder (marketSymbol, 'limit', 'buy', orderAmount, orderPrice, { clientOrderId: 'network-e2e-client-1' });
+    try {
+        assert.equal (created.clientOrderId, 'network-e2e-client-1');
+        assert.equal (created.status, 'open');
+        const fetched = await eventually (
+            () => exchange.fetchOrder (created.id, marketSymbol),
+            (order) => order.id === created.id,
+            'created order was not projected',
+        );
+        assert.equal (fetched.id, created.id);
+        const openOrders = await eventually (
+            () => exchange.fetchOpenOrders (marketSymbol),
+            (orders) => orders.some ((order) => order.id === created.id),
+            'open order was not projected',
+        );
+        assert.ok (openOrders.some ((order) => order.id === created.id));
+        const orderBook = await eventually (
+            () => exchange.fetchOrderBook (marketSymbol),
+            (book) => book.bids.some ((level) => level[0] === orderPrice && level[1] === orderAmount),
+            'order book was not projected',
+        );
+        assert.ok (orderBook.bids.some ((level) => level[0] === orderPrice && level[1] === orderAmount));
+    } finally {
+        await exchange.cancelOrder (created.id, marketSymbol);
+    }
+    const closedOrders = await eventually (
+        () => exchange.fetchClosedOrders (marketSymbol),
+        (orders) => orders.some ((order) => order.id === created.id),
+        'closed order was not projected',
+    );
+    assert.ok (closedOrders.some ((order) => order.id === created.id));
+}
 
-const fetched = await eventually (
-    () => exchange.fetchOrder (created.id, 'BTC/USDT'),
-    (order) => order.id === created.id,
-    'created order was not projected',
-);
-assert.equal (fetched.id, created.id);
+const auditEngineId = process.env.TWO_FINANCE_CCXT_E2E_ENGINE_ID;
+const auditBatchId = process.env.TWO_FINANCE_CCXT_E2E_BATCH_ID;
+const auditEventId = process.env.TWO_FINANCE_CCXT_E2E_EVENT_ID;
+if (auditEngineId && auditBatchId && auditEventId) {
+    const auditBatch = await exchange.publicGetApiV2ExchangeAuditBatchesBatchId ({ batch_id: auditBatchId });
+    assert.equal (auditBatch.batch_id, auditBatchId);
+    assert.ok (auditBatch.events.some ((event) => event.event_id === auditEventId));
+    const auditEvent = await exchange.publicGetApiV2ExchangeAuditEventsEventId ({ event_id: auditEventId, engine_id: auditEngineId });
+    assert.equal (auditEvent.batch_id, auditBatchId);
+    const sequence = Number (auditEvent.sequence);
+    const auditSequence = await exchange.publicGetApiV2ExchangeAuditSequencesEngineIdSequence ({ engine_id: auditEngineId, sequence });
+    assert.equal (auditSequence.event_id, auditEventId);
+}
 
-const openOrders = await eventually (
-    () => exchange.fetchOpenOrders ('BTC/USDT'),
-    (orders) => orders.some ((order) => order.id === created.id),
-    'open order was not projected',
-);
-assert.ok (openOrders.some ((order) => order.id === created.id));
-
-const orderBook = await eventually (
-    () => exchange.fetchOrderBook ('BTC/USDT'),
-    (book) => book.bids.some ((level) => level[0] === 50000 && level[1] === 0.1),
-    'order book was not projected',
-);
-assert.ok (orderBook.bids.some ((level) => level[0] === 50000 && level[1] === 0.1));
-
-const canceled = await exchange.cancelOrder (created.id, 'BTC/USDT');
-assert.equal (canceled.status, 'canceled');
-
-const closedOrders = await eventually (
-    () => exchange.fetchClosedOrders ('BTC/USDT'),
-    (orders) => orders.some ((order) => order.id === created.id),
-    'closed order was not projected',
-);
-assert.ok (closedOrders.some ((order) => order.id === created.id));
-
-const auditBatch = await exchange.publicGetApiV1ExchangeAuditBatchesBatchId ({ batch_id: 'batch-1' });
-assert.equal (auditBatch.batch_id, 'batch-1');
-assert.equal (auditBatch.events[0].event_id, 'spot-main-1:1');
-
-const auditEvent = await exchange.publicGetApiV1ExchangeAuditEventsEventId ({ event_id: 'spot-main-1:1', engine_id: 'spot-main-1' });
-assert.equal (auditEvent.batch_id, 'batch-1');
-
-const auditSequence = await exchange.publicGetApiV1ExchangeAuditSequencesEngineIdSequence ({ engine_id: 'spot-main-1', sequence: 1 });
-assert.equal (auditSequence.event_type, 'TRADE_EXECUTED');
-
-const originalMilliseconds = exchange.milliseconds;
-const fixedTimestamp = Date.now () + 10000;
-(exchange as any).milliseconds = () => fixedTimestamp;
-await exchange.fetchBalance ();
-await assert.rejects (() => exchange.fetchBalance (), AuthenticationError);
-(exchange as any).milliseconds = originalMilliseconds;
+if (credentialsConfigured && process.env.TWO_FINANCE_CCXT_E2E_TEST_REPLAY === 'true') {
+    const originalMilliseconds = exchange.milliseconds;
+    const fixedTimestamp = Date.now () + 10000;
+    (exchange as any).milliseconds = () => fixedTimestamp;
+    await exchange.fetchBalance ();
+    await assert.rejects (() => exchange.fetchBalance (), AuthenticationError);
+    (exchange as any).milliseconds = originalMilliseconds;
+}

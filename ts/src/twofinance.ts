@@ -20,7 +20,7 @@ export default class twofinance extends Exchange {
             'name': '2Finance',
             'countries': [],
             'rateLimit': 100,
-            'version': 'v1',
+            'version': 'v2',
             'precisionMode': DECIMAL_PLACES,
             'has': {
                 'CORS': true,
@@ -75,33 +75,33 @@ export default class twofinance extends Exchange {
             'api': {
                 'public': {
                     'get': {
-                        'api/v1/exchange/markets': 1,
-                        'api/v1/exchange/markets/{market}': 1,
-                        'api/v1/exchange/markets/{market}/ticker': 1,
-                        'api/v1/exchange/markets/{market}/orderbook': 1,
-                        'api/v1/exchange/markets/{market}/trades': 1,
-                        'api/v1/exchange/markets/{market}/ohlcv': 1,
-                        'api/v1/exchange/time': 1,
-                        'api/v1/exchange/status': 1,
-                        'api/v1/exchange/audit/batches/{batch_id}': 1,
-                        'api/v1/exchange/audit/events/{event_id}': 1,
-                        'api/v1/exchange/audit/sequences/{engine_id}/{sequence}': 1,
-                        'api/v1/exchange/recovery/{engine_id}': 1,
+                        'api/v2/exchange/markets': 1,
+                        'api/v2/exchange/markets/{market}': 1,
+                        'api/v2/exchange/markets/{market}/ticker': 1,
+                        'api/v2/exchange/markets/{market}/orderbook': 1,
+                        'api/v2/exchange/markets/{market}/trades': 1,
+                        'api/v2/exchange/markets/{market}/ohlcv': 1,
+                        'api/v2/exchange/time': 1,
+                        'api/v2/exchange/status': 1,
+                        'api/v2/exchange/audit/batches/{batch_id}': 1,
+                        'api/v2/exchange/audit/events/{event_id}': 1,
+                        'api/v2/exchange/audit/sequences/{engine_id}/{sequence}': 1,
+                        'api/v2/exchange/recovery/{engine_id}': 1,
                     },
                 },
                 'private': {
                     'get': {
-                        'api/v1/exchange/account/balance': 1,
-                        'api/v1/exchange/orders/{order_id}': 1,
-                        'api/v1/exchange/orders/open': 1,
-                        'api/v1/exchange/orders/closed': 1,
-                        'api/v1/exchange/my/trades': 1,
+                        'api/v2/exchange/account/balance': 1,
+                        'api/v2/exchange/orders/{order_id}': 1,
+                        'api/v2/exchange/orders/open': 1,
+                        'api/v2/exchange/orders/closed': 1,
+                        'api/v2/exchange/my/trades': 1,
                     },
                     'post': {
-                        'api/v1/exchange/orders': 1,
+                        'api/v2/exchange/orders': 1,
                     },
                     'delete': {
-                        'api/v1/exchange/orders/{order_id}': 1,
+                        'api/v2/exchange/orders/{order_id}': 1,
                     },
                 },
             },
@@ -147,6 +147,7 @@ export default class twofinance extends Exchange {
         const base = this.safeString (market, 'base', this.safeString (parts, 0));
         const quote = this.safeString (market, 'quote', this.safeString (parts, 1));
         const type = this.safeString (market, 'type', 'spot') as MarketType;
+        const precision = this.safeDict (market, 'precision', {});
         return {
             'id': id,
             'symbol': symbol,
@@ -173,7 +174,10 @@ export default class twofinance extends Exchange {
             'expiryDatetime': undefined,
             'strike': undefined,
             'optionType': undefined,
-            'precision': this.safeValue (market, 'precision', {}),
+            'precision': {
+                'amount': this.safeInteger (precision, 'amount'),
+                'price': this.safeInteger (precision, 'price'),
+            },
             'limits': this.safeValue (market, 'limits', {}),
             'created': undefined,
             'info': market,
@@ -181,13 +185,13 @@ export default class twofinance extends Exchange {
     }
 
     async fetchMarkets (params = {}): Promise<Market[]> {
-        const response = await this.fetchWithRetry ('publicGetApiV1ExchangeMarkets', params);
+        const response = await this.fetchWithRetry ('publicGetApiV2ExchangeMarkets', params);
         const markets = this.safeList (response, 'markets', response);
         return this.parseMarkets (markets);
     }
 
     async fetchTime (params = {}): Promise<Int> {
-        const response = await this.fetchWithRetry ('publicGetApiV1ExchangeTime', params);
+        const response = await this.fetchWithRetry ('publicGetApiV2ExchangeTime', params);
         return this.safeInteger2 (response, 'timestamp_ms', 'server_time');
     }
 
@@ -223,7 +227,7 @@ export default class twofinance extends Exchange {
     async fetchTicker (symbol: string, params = {}): Promise<Ticker> {
         await this.loadMarkets ();
         const market = this.market (symbol);
-        const response = await this.fetchWithRetry ('publicGetApiV1ExchangeMarketsMarketTicker', this.extend ({ 'market': this.encodeMarketId (market['id']) }, params));
+        const response = await this.fetchWithRetry ('publicGetApiV2ExchangeMarketsMarketTicker', this.extend ({ 'market': this.encodeMarketId (market['id']) }, params));
         return this.parseTicker (response, market);
     }
 
@@ -242,7 +246,7 @@ export default class twofinance extends Exchange {
         if (limit !== undefined) {
             request['limit'] = limit;
         }
-        const response = await this.fetchWithRetry ('publicGetApiV1ExchangeMarketsMarketOrderbook', this.extend (request, params));
+        const response = await this.fetchWithRetry ('publicGetApiV2ExchangeMarketsMarketOrderbook', this.extend (request, params));
         const timestamp = this.safeInteger2 (response, 'timestamp_ms', 'timestamp');
         return this.parseOrderBook (response, market['symbol'], timestamp, 'bids', 'asks', 'price', 'amount');
     }
@@ -297,7 +301,7 @@ export default class twofinance extends Exchange {
         if (limit !== undefined) {
             request['limit'] = limit;
         }
-        const response = await this.fetchWithRetry ('publicGetApiV1ExchangeMarketsMarketTrades', this.extend (request, params));
+        const response = await this.fetchWithRetry ('publicGetApiV2ExchangeMarketsMarketTrades', this.extend (request, params));
         const trades = this.safeList (response, 'trades', response);
         return this.parseTrades (trades, market, since, limit);
     }
@@ -370,7 +374,7 @@ export default class twofinance extends Exchange {
         if (until !== undefined) {
             request['until'] = until;
         }
-        const response = await this.fetchWithRetry ('publicGetApiV1ExchangeMarketsMarketOhlcv', this.extend (request, params));
+        const response = await this.fetchWithRetry ('publicGetApiV2ExchangeMarketsMarketOhlcv', this.extend (request, params));
         const candles = this.safeList2 (response, 'ohlcv', 'candles', response);
         return this.parseOHLCVs (candles, market, timeframe, since, limit);
     }
@@ -452,7 +456,7 @@ export default class twofinance extends Exchange {
         params = this.omit (params, [ 'accountId', 'account_id' ]);
         request['account_id'] = accountId;
         const transport = this.safeString (this.options, 'orderTransport', 'websocket');
-        const response = (transport === 'websocket') ? await this.requestOrderWs ('order.create', this.extend (request, params)) : await this.privatePostApiV1ExchangeOrders (this.extend (request, params));
+        const response = (transport === 'websocket') ? await this.requestOrderWs ('order.create', this.extend (request, params)) : await this.privatePostApiV2ExchangeOrders (this.extend (request, params));
         return this.parseOrder (response, market);
     }
 
@@ -470,7 +474,7 @@ export default class twofinance extends Exchange {
             request['market'] = market['id'];
         }
         const transport = this.safeString (this.options, 'orderTransport', 'websocket');
-        const response = (transport === 'websocket') ? await this.requestOrderWs ('order.cancel', this.extend (request, params)) : await this.privateDeleteApiV1ExchangeOrdersOrderId (this.extend ({ 'order_id': id }, params));
+        const response = (transport === 'websocket') ? await this.requestOrderWs ('order.cancel', this.extend (request, params)) : await this.privateDeleteApiV2ExchangeOrdersOrderId (this.extend ({ 'order_id': id }, params));
         return this.parseOrder (response, market);
     }
 
@@ -622,7 +626,7 @@ export default class twofinance extends Exchange {
             await this.loadMarkets ();
             market = this.market (symbol);
         }
-        const response = await this.fetchWithRetry ('privateGetApiV1ExchangeOrdersOrderId', this.extend ({ 'order_id': id }, params));
+        const response = await this.fetchWithRetry ('privateGetApiV2ExchangeOrdersOrderId', this.extend ({ 'order_id': id }, params));
         return this.parseOrder (response, market);
     }
 
@@ -640,7 +644,7 @@ export default class twofinance extends Exchange {
         if (limit !== undefined) {
             request['limit'] = limit;
         }
-        const response = await this.fetchWithRetry ('privateGetApiV1ExchangeOrdersOpen', this.extend (request, params));
+        const response = await this.fetchWithRetry ('privateGetApiV2ExchangeOrdersOpen', this.extend (request, params));
         const orders = this.safeList (response, 'orders', response);
         return this.parseOrders (orders, market, since, limit);
     }
@@ -659,7 +663,7 @@ export default class twofinance extends Exchange {
         if (limit !== undefined) {
             request['limit'] = limit;
         }
-        const response = await this.fetchWithRetry ('privateGetApiV1ExchangeOrdersClosed', this.extend (request, params));
+        const response = await this.fetchWithRetry ('privateGetApiV2ExchangeOrdersClosed', this.extend (request, params));
         const orders = this.safeList (response, 'orders', response);
         return this.parseOrders (orders, market, since, limit);
     }
@@ -678,13 +682,13 @@ export default class twofinance extends Exchange {
         if (limit !== undefined) {
             request['limit'] = limit;
         }
-        const response = await this.fetchWithRetry ('privateGetApiV1ExchangeMyTrades', this.extend (request, params));
+        const response = await this.fetchWithRetry ('privateGetApiV2ExchangeMyTrades', this.extend (request, params));
         const trades = this.safeList (response, 'trades', response);
         return this.parseTrades (trades, market, since, limit);
     }
 
     async fetchBalance (params = {}): Promise<Balances> {
-        const response = await this.fetchWithRetry ('privateGetApiV1ExchangeAccountBalance', params);
+        const response = await this.fetchWithRetry ('privateGetApiV2ExchangeAccountBalance', params);
         const balances = this.safeValue2 (response, 'balances', 'assets', response);
         const result: Dict = { 'info': response };
         const keys = Object.keys (balances);
