@@ -21,7 +21,7 @@ func  (this *TwofinanceCore) Describe() any  {
         "name": "2Finance",
         "countries": []any{},
         "rateLimit": 100,
-        "version": "v1",
+        "version": "v2",
         "precisionMode": DECIMAL_PLACES,
         "has": map[string]any {
             "CORS": true,
@@ -74,33 +74,33 @@ func  (this *TwofinanceCore) Describe() any  {
         "api": map[string]any {
             "public": map[string]any {
                 "get": map[string]any {
-                    "api/v1/exchange/markets": 1,
-                    "api/v1/exchange/markets/{market}": 1,
-                    "api/v1/exchange/markets/{market}/ticker": 1,
-                    "api/v1/exchange/markets/{market}/orderbook": 1,
-                    "api/v1/exchange/markets/{market}/trades": 1,
-                    "api/v1/exchange/markets/{market}/ohlcv": 1,
-                    "api/v1/exchange/time": 1,
-                    "api/v1/exchange/status": 1,
-                    "api/v1/exchange/audit/batches/{batch_id}": 1,
-                    "api/v1/exchange/audit/events/{event_id}": 1,
-                    "api/v1/exchange/audit/sequences/{engine_id}/{sequence}": 1,
-                    "api/v1/exchange/recovery/{engine_id}": 1,
+                    "api/v2/exchange/markets": 1,
+                    "api/v2/exchange/markets/{market}": 1,
+                    "api/v2/exchange/markets/{market}/ticker": 1,
+                    "api/v2/exchange/markets/{market}/orderbook": 1,
+                    "api/v2/exchange/markets/{market}/trades": 1,
+                    "api/v2/exchange/markets/{market}/ohlcv": 1,
+                    "api/v2/exchange/time": 1,
+                    "api/v2/exchange/status": 1,
+                    "api/v2/exchange/audit/batches/{batch_id}": 1,
+                    "api/v2/exchange/audit/events/{event_id}": 1,
+                    "api/v2/exchange/audit/sequences/{engine_id}/{sequence}": 1,
+                    "api/v2/exchange/recovery/{engine_id}": 1,
                 },
             },
             "private": map[string]any {
                 "get": map[string]any {
-                    "api/v1/exchange/account/balance": 1,
-                    "api/v1/exchange/orders/{order_id}": 1,
-                    "api/v1/exchange/orders/open": 1,
-                    "api/v1/exchange/orders/closed": 1,
-                    "api/v1/exchange/my/trades": 1,
+                    "api/v2/exchange/account/balance": 1,
+                    "api/v2/exchange/orders/{order_id}": 1,
+                    "api/v2/exchange/orders/open": 1,
+                    "api/v2/exchange/orders/closed": 1,
+                    "api/v2/exchange/my/trades": 1,
                 },
                 "post": map[string]any {
-                    "api/v1/exchange/orders": 1,
+                    "api/v2/exchange/orders": 1,
                 },
                 "delete": map[string]any {
-                    "api/v1/exchange/orders/{order_id}": 1,
+                    "api/v2/exchange/orders/{order_id}": 1,
                 },
             },
         },
@@ -130,12 +130,97 @@ func  (this *TwofinanceCore) Describe() any  {
             "orderTransport": "websocket",
             "orderWsTimeout": 10000,
             "accountId": nil,
+            "walletId": nil,
+            "engineId": nil,
+            "symbolIds": map[string]any {},
             "tradesLimit": 1000,
         },
     })
 }
 func  (this *TwofinanceCore) EncodeMarketId(marketId any) any  {
     return EncodeURIComponent(marketId)
+}
+func  (this *TwofinanceCore) MatchEngineSymbolId(market any, optionalArgs ...any) any  {
+    params := GetArg(optionalArgs, 0, map[string]any {})
+    _ = params
+    var symbolId any = this.SafeInteger2(params, "symbolId", "symbol_id")
+    if IsTrue(IsEqual(symbolId, nil)) {
+        var info any = this.SafeDict(market, "info", map[string]any {})
+        symbolId = this.SafeInteger2(info, "symbol_id", "symbolId")
+    }
+    if IsTrue(IsEqual(symbolId, nil)) {
+        var symbolIds any = this.SafeDict(this.Options, "symbolIds", map[string]any {})
+        symbolId = this.SafeInteger2(symbolIds, GetValue(market, "id"), GetValue(market, "symbol"))
+    }
+    return symbolId
+}
+func  (this *TwofinanceCore) MatchEngineWalletId(optionalArgs ...any) any  {
+    params := GetArg(optionalArgs, 0, map[string]any {})
+    _ = params
+    var configuredWalletId any = this.SafeInteger2(this.Options, "walletId", "accountId")
+    return this.SafeIntegerN(params, []any{"walletId", "wallet_id", "accountId", "account_id"}, configuredWalletId)
+}
+func  (this *TwofinanceCore) NormalizeMatchEngineEvent(message any) any  {
+    var schema any = this.SafeString(message, "schema")
+    var version any = this.SafeInteger(message, "version", 3)
+    if IsTrue(IsTrue(!IsEqual(schema, nil)) && IsTrue(IsEqual(GetIndexOf(schema, "matchengine.event."), 0))) {
+        var supported any = IsTrue((IsTrue(IsEqual(schema, "matchengine.event.v2")) && IsTrue(IsEqual(version, 2)))) || IsTrue((IsTrue(IsEqual(schema, "matchengine.event.v3")) && IsTrue(IsEqual(version, 3))))
+        if !IsTrue(supported) {
+            panic(ExchangeError(Add(Add(Add(Add(this.Id, " unsupported Match Engine event schema/version: "), schema), "/"), version)))
+        }
+    }
+    var payload any = this.SafeDict(message, "payload")
+    if IsTrue(IsEqual(payload, nil)) {
+        return message
+    }
+    var event any = this.Extend(map[string]any {}, payload)
+    var envelopeKeys any = []any{"schema", "version", "engine_id", "sequence", "event_id", "event_type", "symbol_id", "market", "timestamp_ns"}
+    for i := 0; IsLessThan(i, GetArrayLength(envelopeKeys)); i++ {
+        var key any = GetValue(envelopeKeys, i)
+        if IsTrue(!IsTrue((InOp(event, key))) && IsTrue((InOp(message, key)))) {
+            AddElementToObject(event, key, GetValue(message, key))
+        }
+    }
+    return event
+}
+func  (this *TwofinanceCore) MatchEngineTimestamp(message any) any  {
+    var timestampMs any = this.SafeInteger(message, "timestamp_ms")
+    if IsTrue(!IsEqual(timestampMs, nil)) {
+        return timestampMs
+    }
+    var timestampNs any = this.SafeNumber(message, "timestamp_ns")
+    if IsTrue(!IsEqual(timestampNs, nil)) {
+        return MathFloor(Divide(timestampNs, 1000000))
+    }
+    var timestamp any = this.SafeNumber(message, "timestamp")
+    if IsTrue(IsEqual(timestamp, nil)) {
+        return nil
+    }
+    if IsTrue(IsGreaterThan(timestamp, 1000000000000000)) {
+        return MathFloor(Divide(timestamp, 1000000))
+    }
+    if IsTrue(IsLessThan(timestamp, 1000000000000)) {
+        return MathFloor(Multiply(timestamp, 1000))
+    }
+    return MathFloor(timestamp)
+}
+func  (this *TwofinanceCore) MarketFromMatchEngineMessage(message any) any  {
+    var event any = this.NormalizeMatchEngineEvent(message)
+    var marketId any = this.SafeString2(event, "market", "symbol")
+    if IsTrue(!IsEqual(marketId, nil)) {
+        return this.SafeMarket(marketId)
+    }
+    var symbolId any = this.SafeInteger2(event, "symbol_id", "symbolId")
+    if IsTrue(!IsEqual(symbolId, nil)) {
+        var symbols any = ObjectKeys(this.Markets)
+        for i := 0; IsLessThan(i, GetArrayLength(symbols)); i++ {
+            var market any = GetValue(this.Markets, GetValue(symbols, i))
+            if IsTrue(IsEqual(this.MatchEngineSymbolId(market), symbolId)) {
+                return market
+            }
+        }
+    }
+    panic(BadSymbol(Add(this.Id, " could not resolve market from Match Engine message")))
 }
 func  (this *TwofinanceCore) ParseMarket(market any) any  {
     var id any = this.SafeString2(market, "id", "market")
@@ -144,6 +229,7 @@ func  (this *TwofinanceCore) ParseMarket(market any) any  {
     var base any = this.SafeString(market, "base", this.SafeString(parts, 0))
     var quote any = this.SafeString(market, "quote", this.SafeString(parts, 1))
     var typeVar any = this.SafeString(market, "type", "spot")
+    var precision any = this.SafeDict(market, "precision", map[string]any {})
     return map[string]any {
         "id": id,
         "symbol": symbol,
@@ -170,7 +256,10 @@ func  (this *TwofinanceCore) ParseMarket(market any) any  {
         "expiryDatetime": nil,
         "strike": nil,
         "optionType": nil,
-        "precision": this.SafeValue(market, "precision", map[string]any {}),
+        "precision": map[string]any {
+            "amount": this.SafeInteger(precision, "amount"),
+            "price": this.SafeInteger(precision, "price"),
+        },
         "limits": this.SafeValue(market, "limits", map[string]any {}),
         "created": nil,
         "info": market,
@@ -184,7 +273,7 @@ func  (this *TwofinanceCore) FetchMarkets(optionalArgs ...any) <- chan any {
                     params := GetArg(optionalArgs, 0, map[string]any {})
             _ = params
         
-            response:= (<-this.FetchWithRetry("publicGetApiV1ExchangeMarkets", params))
+            response:= (<-this.FetchWithRetry("publicGetApiV2ExchangeMarkets", params))
             PanicOnError(response)
             var markets any = this.SafeList(response, "markets", response)
         
@@ -202,7 +291,7 @@ func  (this *TwofinanceCore) FetchTime(optionalArgs ...any) <- chan any {
                     params := GetArg(optionalArgs, 0, map[string]any {})
             _ = params
         
-            response:= (<-this.FetchWithRetry("publicGetApiV1ExchangeTime", params))
+            response:= (<-this.FetchWithRetry("publicGetApiV2ExchangeTime", params))
             PanicOnError(response)
         
             ch <- this.SafeInteger2(response, "timestamp_ms", "server_time")
@@ -249,11 +338,11 @@ func  (this *TwofinanceCore) FetchTicker(symbol any, optionalArgs ...any) <- cha
                     params := GetArg(optionalArgs, 0, map[string]any {})
             _ = params
         
-            retRes2238 := (<-this.LoadMarkets())
-            PanicOnError(retRes2238)
+            retRes3138 := (<-this.LoadMarkets())
+            PanicOnError(retRes3138)
             var market any = this.Market(symbol)
         
-            response:= (<-this.FetchWithRetry("publicGetApiV1ExchangeMarketsMarketTicker", this.Extend(map[string]any {
+            response:= (<-this.FetchWithRetry("publicGetApiV2ExchangeMarketsMarketTicker", this.Extend(map[string]any {
             "market": this.EncodeMarketId(GetValue(market, "id")),
         }, params)))
             PanicOnError(response)
@@ -272,8 +361,8 @@ func  (this *TwofinanceCore) WatchTicker(symbol any, optionalArgs ...any) <- cha
                     params := GetArg(optionalArgs, 0, map[string]any {})
             _ = params
         
-            retRes2308 := (<-this.LoadMarkets())
-            PanicOnError(retRes2308)
+            retRes3208 := (<-this.LoadMarkets())
+            PanicOnError(retRes3208)
             var market any = this.Market(symbol)
             var messageHash any = Add("ticker:", GetValue(market, "id"))
         
@@ -296,8 +385,8 @@ func  (this *TwofinanceCore) FetchOrderBook(symbol any, optionalArgs ...any) <- 
             params := GetArg(optionalArgs, 1, map[string]any {})
             _ = params
         
-            retRes2388 := (<-this.LoadMarkets())
-            PanicOnError(retRes2388)
+            retRes3288 := (<-this.LoadMarkets())
+            PanicOnError(retRes3288)
             var market any = this.Market(symbol)
             var request any = map[string]any {
                 "market": this.EncodeMarketId(GetValue(market, "id")),
@@ -306,7 +395,7 @@ func  (this *TwofinanceCore) FetchOrderBook(symbol any, optionalArgs ...any) <- 
                 AddElementToObject(request, "limit", limit)
             }
         
-            response:= (<-this.FetchWithRetry("publicGetApiV1ExchangeMarketsMarketOrderbook", this.Extend(request, params)))
+            response:= (<-this.FetchWithRetry("publicGetApiV2ExchangeMarketsMarketOrderbook", this.Extend(request, params)))
             PanicOnError(response)
             var timestamp any = this.SafeInteger2(response, "timestamp_ms", "timestamp")
         
@@ -326,8 +415,8 @@ func  (this *TwofinanceCore) WatchOrderBook(symbol any, optionalArgs ...any) <- 
             params := GetArg(optionalArgs, 1, map[string]any {})
             _ = params
         
-            retRes2508 := (<-this.LoadMarkets())
-            PanicOnError(retRes2508)
+            retRes3408 := (<-this.LoadMarkets())
+            PanicOnError(retRes3408)
             var market any = this.Market(symbol)
             var messageHash any = Add("orderbook:", GetValue(market, "id"))
         
@@ -343,34 +432,69 @@ func  (this *TwofinanceCore) WatchOrderBook(symbol any, optionalArgs ...any) <- 
 func  (this *TwofinanceCore) ParseTrade(trade any, optionalArgs ...any) any  {
     market := GetArg(optionalArgs, 0, nil)
     _ = market
+    var rawTrade any = trade
+    trade = this.NormalizeMatchEngineEvent(trade)
     var marketId any = this.SafeString2(trade, "market", "symbol")
     market = this.SafeMarket(marketId, market)
-    var timestamp any = this.SafeInteger2(trade, "timestamp_ms", "timestamp")
+    var timestamp any = this.MatchEngineTimestamp(trade)
     var price any = this.SafeString(trade, "price")
-    var amount any = this.SafeString2(trade, "amount", "base_amount")
-    var cost any = this.SafeString2(trade, "cost", "quote_amount")
+    var amount any = this.SafeStringN(trade, []any{"gross_base_amount", "amount", "base_amount", "quantity"})
+    var cost any = this.SafeStringN(trade, []any{"gross_quote_amount", "cost", "quote_amount", "quote_quantity", "value"})
+    var side any = this.SafeStringLower(trade, "side")
     var feeCost any = this.SafeString(trade, "fee_amount")
+    var feeCurrency any = this.SafeString(trade, "fee_asset")
+    var feeAsset any = this.SafeValue(trade, "fee_asset")
+    if IsTrue(IsTrue(!IsEqual(this.SafeValue(trade, "buyer_fee_asset"), nil)) || IsTrue(!IsEqual(this.SafeValue(trade, "seller_fee_asset"), nil))) {
+        if IsTrue(IsEqual(side, "buy")) {
+            feeCost = this.SafeString(trade, "buyer_fee_amount")
+            feeCurrency = this.SafeString(trade, "buyer_fee_asset")
+        } else if IsTrue(IsEqual(side, "sell")) {
+            feeCost = this.SafeString(trade, "seller_fee_amount")
+            feeCurrency = this.SafeString(trade, "seller_fee_asset")
+        }
+    } else if IsTrue(IsTrue(!IsEqual(feeAsset, nil)) && IsTrue(IsObject(feeAsset))) {
+        if IsTrue(IsEqual(side, "buy")) {
+            feeCost = this.SafeString2(trade, "buyer_fee_amount", "buyer_fee")
+            feeCurrency = this.SafeString(trade, "base_asset", GetValue(market, "base"))
+        } else if IsTrue(IsEqual(side, "sell")) {
+            feeCost = this.SafeString2(trade, "seller_fee_amount", "seller_fee")
+            feeCurrency = this.SafeString(trade, "quote_asset", GetValue(market, "quote"))
+        }
+    }
     var fee any = nil
-    if IsTrue(!IsEqual(feeCost, nil)) {
+    if IsTrue(IsTrue(!IsEqual(feeCost, nil)) && IsTrue(!IsEqual(feeCurrency, nil))) {
         fee = map[string]any {
             "cost": feeCost,
-            "currency": this.SafeString(trade, "fee_asset"),
+            "currency": feeCurrency,
         }
+    }
+    var orderId any = this.SafeStringN(trade, []any{"order", "order_id"})
+    if IsTrue(IsEqual(orderId, nil)) {
+        orderId = Ternary(IsTrue((IsEqual(side, "buy"))), this.SafeString(trade, "buyer_order_id"), this.SafeString(trade, "seller_order_id"))
+    }
+    if IsTrue(IsEqual(orderId, nil)) {
+        orderId = this.SafeStringN(trade, []any{"taker_order_id", "maker_order_id"})
+    }
+    var takerOrMaker any = this.SafeString2(trade, "takerOrMaker", "liquidity")
+    var liquidity any = this.SafeDict(trade, "liquidity")
+    if IsTrue(IsTrue(!IsEqual(liquidity, nil)) && IsTrue(!IsEqual(side, nil))) {
+        var liquiditySide any = Ternary(IsTrue((IsEqual(side, "buy"))), "buyer", "seller")
+        takerOrMaker = this.SafeStringLower(liquidity, liquiditySide)
     }
     return this.SafeTrade(map[string]any {
         "id": this.SafeString2(trade, "id", "trade_id"),
-        "order": this.SafeString2(trade, "order", "order_id"),
+        "order": orderId,
         "timestamp": timestamp,
         "datetime": this.Iso8601(timestamp),
         "symbol": GetValue(market, "symbol"),
-        "type": this.SafeString(trade, "type"),
-        "side": this.SafeString(trade, "side"),
-        "takerOrMaker": this.SafeString2(trade, "takerOrMaker", "liquidity"),
+        "type": this.SafeStringLower(trade, "order_type", this.SafeStringLower(trade, "type")),
+        "side": side,
+        "takerOrMaker": takerOrMaker,
         "price": price,
         "amount": amount,
         "cost": cost,
         "fee": fee,
-        "info": trade,
+        "info": rawTrade,
     }, market)
 }
 func  (this *TwofinanceCore) FetchTrades(symbol any, optionalArgs ...any) <- chan any {
@@ -385,8 +509,8 @@ func  (this *TwofinanceCore) FetchTrades(symbol any, optionalArgs ...any) <- cha
             params := GetArg(optionalArgs, 2, map[string]any {})
             _ = params
         
-            retRes2908 := (<-this.LoadMarkets())
-            PanicOnError(retRes2908)
+            retRes4158 := (<-this.LoadMarkets())
+            PanicOnError(retRes4158)
             var market any = this.Market(symbol)
             var request any = map[string]any {
                 "market": this.EncodeMarketId(GetValue(market, "id")),
@@ -398,7 +522,7 @@ func  (this *TwofinanceCore) FetchTrades(symbol any, optionalArgs ...any) <- cha
                 AddElementToObject(request, "limit", limit)
             }
         
-            response:= (<-this.FetchWithRetry("publicGetApiV1ExchangeMarketsMarketTrades", this.Extend(request, params)))
+            response:= (<-this.FetchWithRetry("publicGetApiV2ExchangeMarketsMarketTrades", this.Extend(request, params)))
             PanicOnError(response)
             var trades any = this.SafeList(response, "trades", response)
         
@@ -420,8 +544,8 @@ func  (this *TwofinanceCore) WatchTrades(symbol any, optionalArgs ...any) <- cha
             params := GetArg(optionalArgs, 2, map[string]any {})
             _ = params
         
-            retRes3058 := (<-this.LoadMarkets())
-            PanicOnError(retRes3058)
+            retRes4308 := (<-this.LoadMarkets())
+            PanicOnError(retRes4308)
             var market any = this.Market(symbol)
             var messageHash any = Add("trades:", GetValue(market, "id"))
         
@@ -452,18 +576,28 @@ func  (this *TwofinanceCore) WatchMarketData(channel any, market any, messageHas
             }
             if IsTrue(IsEqual(GetIndexOf(url, "ws://"), 0)) {
         
-                retRes32312 := (<-this.LoadHttpProxyAgent())
-                PanicOnError(retRes32312)
+                retRes44812 := (<-this.LoadHttpProxyAgent())
+                PanicOnError(retRes44812)
             }
+            var symbolId any = this.MatchEngineSymbolId(market, params)
+            if IsTrue(IsEqual(symbolId, nil)) {
+                panic(ArgumentsRequired(Add(Add(Add(this.Id, " requires a Match Engine symbolId for "), GetValue(market, "symbol")), "; return symbol_id from fetchMarkets, set options.symbolIds, or pass params.symbolId")))
+            }
+            params = this.Omit(params, []any{"symbolId", "symbol_id"})
+            var streamTypes any = map[string]any {
+                "orderbook": "BOOK",
+                "trades": "TRADE",
+                "ticker": "TRADE",
+            }
+            var streamType any = this.SafeString(streamTypes, channel, ToUpper(channel))
             var message any = this.Extend(map[string]any {
-                "op": "subscribe",
-                "channel": channel,
-                "market": GetValue(market, "id"),
+                "method": "subscribe",
+                "params": []any{Add(Add(ToString(symbolId), "@"), streamType)},
             }, params)
         
-                retRes33015 :=  (<-this.Watch(url, messageHash, message, messageHash))
-                PanicOnError(retRes33015)
-                ch <- retRes33015
+                retRes46515 :=  (<-this.Watch(url, messageHash, message, messageHash))
+                PanicOnError(retRes46515)
+                ch <- retRes46515
                 return nil
         
             }()
@@ -491,8 +625,8 @@ func  (this *TwofinanceCore) FetchOHLCV(symbol any, optionalArgs ...any) <- chan
             params := GetArg(optionalArgs, 3, map[string]any {})
             _ = params
         
-            retRes3558 := (<-this.LoadMarkets())
-            PanicOnError(retRes3558)
+            retRes4908 := (<-this.LoadMarkets())
+            PanicOnError(retRes4908)
             var market any = this.Market(symbol)
             var request any = map[string]any {
                 "market": this.EncodeMarketId(GetValue(market, "id")),
@@ -510,7 +644,7 @@ func  (this *TwofinanceCore) FetchOHLCV(symbol any, optionalArgs ...any) <- chan
                 AddElementToObject(request, "until", until)
             }
         
-            response:= (<-this.FetchWithRetry("publicGetApiV1ExchangeMarketsMarketOhlcv", this.Extend(request, params)))
+            response:= (<-this.FetchWithRetry("publicGetApiV2ExchangeMarketsMarketOhlcv", this.Extend(request, params)))
             PanicOnError(response)
             var candles any = this.SafeList2(response, "ohlcv", "candles", response)
         
@@ -522,6 +656,10 @@ func  (this *TwofinanceCore) FetchOHLCV(symbol any, optionalArgs ...any) <- chan
         }
 func  (this *TwofinanceCore) ParseOrderStatus(status any) any  {
     var statuses any = map[string]any {
+        "0": "canceled",
+        "1": "open",
+        "2": "closed",
+        "3": "open",
         "accepted": "open",
         "open": "open",
         "partially_filled": "open",
@@ -537,9 +675,15 @@ func  (this *TwofinanceCore) ParseOrderStatus(status any) any  {
 func  (this *TwofinanceCore) ParseOrder(order any, optionalArgs ...any) any  {
     market := GetArg(optionalArgs, 0, nil)
     _ = market
+    var rawOrder any = order
+    order = this.NormalizeMatchEngineEvent(order)
+    var orderSnapshot any = this.SafeDict(order, "order_snapshot")
+    if IsTrue(!IsEqual(orderSnapshot, nil)) {
+        order = this.Extend(order, orderSnapshot)
+    }
     var marketId any = this.SafeString2(order, "market", "symbol")
     market = this.SafeMarket(marketId, market)
-    var timestamp any = this.SafeInteger2(order, "timestamp_ms", "created_at_ms")
+    var timestamp any = this.SafeInteger2(order, "timestamp_ms", "created_at_ms", this.MatchEngineTimestamp(order))
     var feeCost any = this.SafeString(order, "fee_amount")
     var fee any = nil
     if IsTrue(!IsEqual(feeCost, nil)) {
@@ -548,25 +692,40 @@ func  (this *TwofinanceCore) ParseOrder(order any, optionalArgs ...any) any  {
             "currency": this.SafeString(order, "fee_asset"),
         }
     }
+    var status any = this.SafeString2(order, "status", "order_status")
+    if IsTrue(IsEqual(status, nil)) {
+        var eventType any = this.SafeString(order, "event_type")
+        var eventStatuses any = map[string]any {
+            "ORDER_ACCEPTED": "open",
+            "ORDER_UPDATED": "open",
+            "ORDER_MODIFIED": "open",
+            "ORDER_REPLACED": "open",
+            "ORDER_REDUCED": "open",
+            "ORDER_EXECUTED": "open",
+            "ORDER_CANCELED": "canceled",
+            "ORDER_REJECTED": "rejected",
+        }
+        status = this.SafeString(eventStatuses, eventType)
+    }
     return this.SafeOrder(map[string]any {
-        "id": this.SafeString2(order, "id", "order_id"),
+        "id": this.SafeStringN(order, []any{"id", "order_id", "client_order_id"}),
         "clientOrderId": this.SafeString(order, "client_order_id"),
-        "info": order,
+        "info": rawOrder,
         "timestamp": timestamp,
         "datetime": this.Iso8601(timestamp),
         "lastTradeTimestamp": this.SafeInteger(order, "last_trade_timestamp_ms"),
-        "status": this.ParseOrderStatus(this.SafeString(order, "status")),
+        "status": this.ParseOrderStatus(status),
         "symbol": GetValue(market, "symbol"),
-        "type": this.SafeString(order, "type"),
+        "type": this.SafeStringLower2(order, "type", "order_type"),
         "timeInForce": this.SafeString(order, "time_in_force"),
         "postOnly": this.SafeBool(order, "post_only"),
-        "side": this.SafeString(order, "side"),
+        "side": this.SafeStringLower(order, "side"),
         "price": this.SafeString(order, "price"),
         "triggerPrice": nil,
         "cost": this.SafeString(order, "cost"),
-        "amount": this.SafeString(order, "amount"),
-        "filled": this.SafeString(order, "filled"),
-        "remaining": this.SafeString(order, "remaining"),
+        "amount": this.SafeString2(order, "amount", "quantity"),
+        "filled": this.SafeString2(order, "filled", "executed_quantity"),
+        "remaining": this.SafeString2(order, "remaining", "leaves_quantity"),
         "fee": fee,
         "average": this.SafeString(order, "average"),
         "trades": nil,
@@ -582,8 +741,8 @@ func  (this *TwofinanceCore) CreateOrder(symbol any, typeVar any, side any, amou
             params := GetArg(optionalArgs, 1, map[string]any {})
             _ = params
         
-            retRes4308 := (<-this.LoadMarkets())
-            PanicOnError(retRes4308)
+            retRes5908 := (<-this.LoadMarkets())
+            PanicOnError(retRes5908)
             var market any = this.Market(symbol)
             var clientOrderId any = this.SafeString2(params, "clientOrderId", "client_order_id", this.Uuid())
             params = this.Omit(params, []any{"clientOrderId", "client_order_id"})
@@ -602,14 +761,55 @@ func  (this *TwofinanceCore) CreateOrder(symbol any, typeVar any, side any, amou
             if IsTrue(!IsEqual(timeInForce, nil)) {
                 AddElementToObject(request, "time_in_force", timeInForce)
             }
+            var transport any = this.SafeString(this.Options, "orderTransport", "websocket")
+            if IsTrue(IsEqual(transport, "websocket")) {
+                var walletId any = this.MatchEngineWalletId(params)
+                var symbolId any = this.MatchEngineSymbolId(market, params)
+                if IsTrue(IsTrue(IsEqual(walletId, nil)) || IsTrue(IsEqual(symbolId, nil))) {
+                    panic(ArgumentsRequired(Add(this.Id, " createOrder via Match Engine WebSocket requires walletId and symbolId")))
+                }
+                var idempotencyKey any = this.SafeString2(params, "idempotencyKey", "idempotency_key", clientOrderId)
+                var engineId any = this.SafeString2(params, "engineId", "engine_id", this.SafeString(this.Options, "engineId"))
+                params = this.Omit(params, []any{"walletId", "wallet_id", "accountId", "account_id", "symbolId", "symbol_id", "engineId", "engine_id", "idempotencyKey", "idempotency_key"})
+                var command any = map[string]any {
+                    "schema": "matchengine.order_command.v2",
+                    "version": 2,
+                    "message_type": "ORDER",
+                    "operation": "ADD",
+                    "client_order_id": clientOrderId,
+                    "idempotency_key": idempotencyKey,
+                    "wallet_id": walletId,
+                    "symbol_id": symbolId,
+                    "market": GetValue(market, "id"),
+                    "side": ToUpper(side),
+                    "order_type": ToUpper(typeVar),
+                    "quantity": this.AmountToPrecision(symbol, amount),
+                }
+                if IsTrue(!IsEqual(engineId, nil)) {
+                    AddElementToObject(command, "engine_id", engineId)
+                }
+                if IsTrue(!IsEqual(price, nil)) {
+                    AddElementToObject(command, "price", this.PriceToPrecision(symbol, price))
+                }
+                if IsTrue(!IsEqual(timeInForce, nil)) {
+                    AddElementToObject(command, "time_in_force", ToUpper(timeInForce))
+                }
+
+                wsResponse:= (<-this.RequestOrderWs("order.create", this.Extend(command, params)))
+                PanicOnError(wsResponse)
+
+                ch <- this.ParseOrder(wsResponse, market)
+                return nil
+            }
             var defaultAccountId any = this.SafeString(this.Options, "accountId", this.ApiKey)
             var accountId any = this.SafeString2(params, "accountId", "account_id", defaultAccountId)
             params = this.Omit(params, []any{"accountId", "account_id"})
             AddElementToObject(request, "account_id", accountId)
-            var transport any = this.SafeString(this.Options, "orderTransport", "websocket")
-            var response any = Ternary(IsTrue((IsEqual(transport, "websocket"))), (<-this.RequestOrderWs("order.create", this.Extend(request, params))), (<-this.PrivatePostApiV1ExchangeOrders(this.Extend(request, params))))
-        
-            ch <- this.ParseOrder(response, market)
+
+            restResponse:= (<-this.PrivatePostApiV2ExchangeOrders(this.Extend(request, params)))
+            PanicOnError(restResponse)
+
+            ch <- this.ParseOrder(restResponse, market)
             return nil
         
             }()
@@ -627,26 +827,47 @@ func  (this *TwofinanceCore) CancelOrder(id any, optionalArgs ...any) <- chan an
             var market any = nil
             if IsTrue(!IsEqual(symbol, nil)) {
         
-                retRes46112 := (<-this.LoadMarkets())
-                PanicOnError(retRes46112)
+                retRes65612 := (<-this.LoadMarkets())
+                PanicOnError(retRes65612)
                 market = this.Market(symbol)
             }
-            var defaultAccountId any = this.SafeString(this.Options, "accountId", this.ApiKey)
-            var accountId any = this.SafeString2(params, "accountId", "account_id", defaultAccountId)
-            params = this.Omit(params, []any{"accountId", "account_id"})
-            var request any = map[string]any {
-                "order_id": id,
-                "account_id": accountId,
-            }
-            if IsTrue(!IsEqual(market, nil)) {
-                AddElementToObject(request, "market", GetValue(market, "id"))
-            }
             var transport any = this.SafeString(this.Options, "orderTransport", "websocket")
-            var response any = Ternary(IsTrue((IsEqual(transport, "websocket"))), (<-this.RequestOrderWs("order.cancel", this.Extend(request, params))), (<-this.PrivateDeleteApiV1ExchangeOrdersOrderId(this.Extend(map[string]any {
+            if IsTrue(IsEqual(transport, "websocket")) {
+                var walletId any = this.MatchEngineWalletId(params)
+                if IsTrue(IsEqual(walletId, nil)) {
+                    panic(ArgumentsRequired(Add(this.Id, " cancelOrder via Match Engine WebSocket requires walletId")))
+                }
+                var command any = map[string]any {
+                    "schema": "matchengine.order_command.v2",
+                    "version": 2,
+                    "message_type": "ORDER",
+                    "operation": "DELETE",
+                    "client_order_id": this.SafeString2(params, "clientOrderId", "client_order_id"),
+                    "wallet_id": walletId,
+                    "order_id": id,
+                }
+                if IsTrue(!IsEqual(market, nil)) {
+                    var symbolId any = this.MatchEngineSymbolId(market, params)
+                    if IsTrue(!IsEqual(symbolId, nil)) {
+                        AddElementToObject(command, "symbol_id", symbolId)
+                    }
+                    AddElementToObject(command, "market", GetValue(market, "id"))
+                }
+                params = this.Omit(params, []any{"walletId", "wallet_id", "accountId", "account_id", "symbolId", "symbol_id", "clientOrderId", "client_order_id"})
+
+                wsResponse:= (<-this.RequestOrderWs("order.cancel", this.Extend(command, params)))
+                PanicOnError(wsResponse)
+
+                ch <- this.ParseOrder(wsResponse, market)
+                return nil
+            }
+
+            restResponse:= (<-this.PrivateDeleteApiV2ExchangeOrdersOrderId(this.Extend(map[string]any {
             "order_id": id,
-        }, params))))
+        }, params)))
+            PanicOnError(restResponse)
         
-            ch <- this.ParseOrder(response, market)
+            ch <- this.ParseOrder(restResponse, market)
             return nil
         
             }()
@@ -668,8 +889,8 @@ func  (this *TwofinanceCore) RequestOrderWs(op any, optionalArgs ...any) <- chan
             }
             if IsTrue(IsEqual(GetIndexOf(url, "ws://"), 0)) {
         
-                retRes48512 := (<-this.LoadHttpProxyAgent())
-                PanicOnError(retRes48512)
+                retRes69812 := (<-this.LoadHttpProxyAgent())
+                PanicOnError(retRes69812)
             }
             var requestId any = this.Uuid()
             var timestamp any = ToString(this.Milliseconds())
@@ -717,8 +938,7 @@ func  (this *TwofinanceCore) HandleMessage(client any, message any)  {
                             }
                             ret_ = func(this *TwofinanceCore) any {
                                 // catch block:
-                                            client.Close()
-                    client.Reject(e, requestId)
+                                            client.Reject(e, requestId)
                     return
                                 
                             }(this)
@@ -731,18 +951,23 @@ func  (this *TwofinanceCore) HandleMessage(client any, message any)  {
             
                 }
         error := ExchangeError(feedback)
-        client.Close()
         client.Reject(error, requestId)
         return
     }
-    client.Close()
     client.Resolve(data, requestId)
 }
 func  (this *TwofinanceCore) HandleMarketDataMessage(client any, message any)  {
     var rawChannel any = this.SafeString2(message, "channel", "topic")
     var channel any = this.NormalizeMarketDataChannel(rawChannel)
+    var event any = this.NormalizeMatchEngineEvent(message)
+    var eventType any = this.SafeStringUpper(event, "event_type")
+    var legacyType any = this.SafeInteger(message, "type")
     if IsTrue(IsEqual(channel, nil)) {
-        return
+        if IsTrue(IsTrue(IsTrue(IsTrue(IsEqual(eventType, "TRADE")) || IsTrue(IsEqual(eventType, "TRADE_EXECUTED"))) || IsTrue(IsEqual(eventType, "ORDER_TRADE"))) || IsTrue(IsEqual(legacyType, 8))) {
+            channel = "trades"
+        } else if IsTrue(IsTrue(IsTrue(IsTrue(IsTrue(IsTrue(IsTrue(IsTrue(IsEqual(eventType, "BOOK_UPDATED")) || IsTrue(IsEqual(eventType, "ORDER_BOOK_SNAPSHOT"))) || IsTrue(IsEqual(eventType, "BOOK_SNAPSHOT"))) || IsTrue(IsEqual(eventType, "ORDER_BOOK_DIFF"))) || IsTrue(IsEqual(eventType, "BOOK_DIFF"))) || IsTrue(IsEqual(eventType, "LEVEL_UPDATED"))) || IsTrue(IsEqual(legacyType, 5))) || IsTrue(IsEqual(legacyType, 6))) {
+            channel = "orderbook"
+        }
     }
     if IsTrue(IsEqual(channel, "orderbook")) {
         this.HandleOrderBookMessage(client, message)
@@ -770,13 +995,28 @@ func  (this *TwofinanceCore) NormalizeMarketDataChannel(channel any) any  {
 func  (this *TwofinanceCore) MarketDataPayload(message any) any  {
     return this.SafeValue2(message, "data", "payload", message)
 }
+func  (this *TwofinanceCore) NormalizeMatchEngineLevels(levels any) any  {
+    var result any = []any{}
+    for i := 0; IsLessThan(i, GetArrayLength(levels)); i++ {
+        var level any = GetValue(levels, i)
+        if IsTrue(IsArray(level)) {
+            AppendToArray(&result, level)
+        } else {
+            AppendToArray(&result, []any{this.SafeValue(level, "price"), this.SafeValue2(level, "quantity", "amount")})
+        }
+    }
+    return result
+}
 func  (this *TwofinanceCore) HandleOrderBookMessage(client any, message any)  {
-    var marketId any = this.SafeString2(message, "market", "symbol")
-    var market any = this.SafeMarket(marketId)
+    var market any = this.MarketFromMatchEngineMessage(message)
     var symbol any = GetValue(market, "symbol")
-    var data any = this.MarketDataPayload(message)
-    var timestamp any = this.SafeInteger2(data, "timestamp_ms", "timestamp", this.SafeInteger2(message, "timestamp_ms", "timestamp"))
-    var snapshot any = this.ParseOrderBook(data, symbol, timestamp)
+    var data any = this.NormalizeMatchEngineEvent(this.MarketDataPayload(message))
+    var timestamp any = this.MatchEngineTimestamp(this.Extend(map[string]any {}, message, data))
+    var normalized any = this.Extend(map[string]any {}, data, map[string]any {
+        "bids": this.NormalizeMatchEngineLevels(this.SafeList(data, "bids", []any{})),
+        "asks": this.NormalizeMatchEngineLevels(this.SafeList(data, "asks", []any{})),
+    })
+    var snapshot any = this.ParseOrderBook(normalized, symbol, timestamp)
     var orderbook any = nil
     if !IsTrue((InOp(this.Orderbooks, symbol))) {
         orderbook = this.OrderBook()
@@ -790,8 +1030,7 @@ func  (this *TwofinanceCore) HandleOrderBookMessage(client any, message any)  {
     client.Resolve(orderbook, messageHash)
 }
 func  (this *TwofinanceCore) HandleTradesMessage(client any, message any)  {
-    var marketId any = this.SafeString2(message, "market", "symbol")
-    var market any = this.SafeMarket(marketId)
+    var market any = this.MarketFromMatchEngineMessage(message)
     var symbol any = GetValue(market, "symbol")
     var stored any = this.SafeValue(this.Trades, symbol)
     if IsTrue(IsEqual(stored, nil)) {
@@ -800,17 +1039,37 @@ func  (this *TwofinanceCore) HandleTradesMessage(client any, message any)  {
         AddElementToObject(this.Trades, symbol, stored)
     }
     var data any = this.MarketDataPayload(message)
-    var trades any = Ternary(IsTrue(IsArray(data)), data, this.SafeList2(data, "trades", "items", []any{data}))
+    var isEvent any = IsTrue(IsTrue(!IsEqual(this.SafeValue(message, "event_type"), nil)) || IsTrue(!IsEqual(this.SafeValue(message, "schema"), nil))) || IsTrue(IsEqual(this.SafeInteger(message, "type"), 8))
+    var trades any = nil
+    if IsTrue(isEvent) {
+        trades = []any{message}
+    } else if IsTrue(IsArray(data)) {
+        trades = data
+    } else {
+        trades = this.SafeList2(data, "trades", "items", []any{data})
+    }
     var parsed any = this.ParseTrades(trades, market)
     for i := 0; IsLessThan(i, GetArrayLength(parsed)); i++ {
         stored.Append(GetValue(parsed, i))
     }
     var messageHash any = Add("trades:", GetValue(market, "id"))
     client.Resolve(stored, messageHash)
+    if IsTrue(IsGreaterThan(GetArrayLength(parsed), 0)) {
+        var trade any = this.SafeValue(parsed, Subtract(GetArrayLength(parsed), 1))
+        var ticker any = this.SafeTicker(map[string]any {
+            "symbol": symbol,
+            "timestamp": GetValue(trade, "timestamp"),
+            "datetime": GetValue(trade, "datetime"),
+            "last": GetValue(trade, "price"),
+            "close": GetValue(trade, "price"),
+            "info": message,
+        }, market)
+        AddElementToObject(this.Tickers, symbol, ticker)
+        client.Resolve(ticker, Add("ticker:", GetValue(market, "id")))
+    }
 }
 func  (this *TwofinanceCore) HandleTickerMessage(client any, message any)  {
-    var marketId any = this.SafeString2(message, "market", "symbol")
-    var market any = this.SafeMarket(marketId)
+    var market any = this.MarketFromMatchEngineMessage(message)
     var data any = this.MarketDataPayload(message)
     var ticker any = this.ParseTicker(data, market)
     AddElementToObject(this.Tickers, GetValue(market, "symbol"), ticker)
@@ -829,12 +1088,12 @@ func  (this *TwofinanceCore) FetchOrder(id any, optionalArgs ...any) <- chan any
             var market any = nil
             if IsTrue(!IsEqual(symbol, nil)) {
         
-                retRes62112 := (<-this.LoadMarkets())
-                PanicOnError(retRes62112)
+                retRes87312 := (<-this.LoadMarkets())
+                PanicOnError(retRes87312)
                 market = this.Market(symbol)
             }
         
-            response:= (<-this.FetchWithRetry("privateGetApiV1ExchangeOrdersOrderId", this.Extend(map[string]any {
+            response:= (<-this.FetchWithRetry("privateGetApiV2ExchangeOrdersOrderId", this.Extend(map[string]any {
             "order_id": id,
         }, params)))
             PanicOnError(response)
@@ -859,8 +1118,8 @@ func  (this *TwofinanceCore) FetchOpenOrders(optionalArgs ...any) <- chan any {
             params := GetArg(optionalArgs, 3, map[string]any {})
             _ = params
         
-            retRes6298 := (<-this.LoadMarkets())
-            PanicOnError(retRes6298)
+            retRes8818 := (<-this.LoadMarkets())
+            PanicOnError(retRes8818)
             var request any = map[string]any {}
             var market any = nil
             if IsTrue(!IsEqual(symbol, nil)) {
@@ -874,7 +1133,7 @@ func  (this *TwofinanceCore) FetchOpenOrders(optionalArgs ...any) <- chan any {
                 AddElementToObject(request, "limit", limit)
             }
         
-            response:= (<-this.FetchWithRetry("privateGetApiV1ExchangeOrdersOpen", this.Extend(request, params)))
+            response:= (<-this.FetchWithRetry("privateGetApiV2ExchangeOrdersOpen", this.Extend(request, params)))
             PanicOnError(response)
             var orders any = this.SafeList(response, "orders", response)
         
@@ -898,8 +1157,8 @@ func  (this *TwofinanceCore) FetchClosedOrders(optionalArgs ...any) <- chan any 
             params := GetArg(optionalArgs, 3, map[string]any {})
             _ = params
         
-            retRes6488 := (<-this.LoadMarkets())
-            PanicOnError(retRes6488)
+            retRes9008 := (<-this.LoadMarkets())
+            PanicOnError(retRes9008)
             var request any = map[string]any {}
             var market any = nil
             if IsTrue(!IsEqual(symbol, nil)) {
@@ -913,7 +1172,7 @@ func  (this *TwofinanceCore) FetchClosedOrders(optionalArgs ...any) <- chan any 
                 AddElementToObject(request, "limit", limit)
             }
         
-            response:= (<-this.FetchWithRetry("privateGetApiV1ExchangeOrdersClosed", this.Extend(request, params)))
+            response:= (<-this.FetchWithRetry("privateGetApiV2ExchangeOrdersClosed", this.Extend(request, params)))
             PanicOnError(response)
             var orders any = this.SafeList(response, "orders", response)
         
@@ -937,8 +1196,8 @@ func  (this *TwofinanceCore) FetchMyTrades(optionalArgs ...any) <- chan any {
             params := GetArg(optionalArgs, 3, map[string]any {})
             _ = params
         
-            retRes6678 := (<-this.LoadMarkets())
-            PanicOnError(retRes6678)
+            retRes9198 := (<-this.LoadMarkets())
+            PanicOnError(retRes9198)
             var request any = map[string]any {}
             var market any = nil
             if IsTrue(!IsEqual(symbol, nil)) {
@@ -952,7 +1211,7 @@ func  (this *TwofinanceCore) FetchMyTrades(optionalArgs ...any) <- chan any {
                 AddElementToObject(request, "limit", limit)
             }
         
-            response:= (<-this.FetchWithRetry("privateGetApiV1ExchangeMyTrades", this.Extend(request, params)))
+            response:= (<-this.FetchWithRetry("privateGetApiV2ExchangeMyTrades", this.Extend(request, params)))
             PanicOnError(response)
             var trades any = this.SafeList(response, "trades", response)
         
@@ -970,7 +1229,7 @@ func  (this *TwofinanceCore) FetchBalance(optionalArgs ...any) <- chan any {
                     params := GetArg(optionalArgs, 0, map[string]any {})
             _ = params
         
-            response:= (<-this.FetchWithRetry("privateGetApiV1ExchangeAccountBalance", params))
+            response:= (<-this.FetchWithRetry("privateGetApiV2ExchangeAccountBalance", params))
             PanicOnError(response)
             var balances any = this.SafeValue2(response, "balances", "assets", response)
             var result any = map[string]any {
@@ -1023,8 +1282,8 @@ func  (this *TwofinanceCore) FetchWithRetry(method any, optionalArgs ...any) <- 
                             }
                             if IsTrue(IsGreaterThan(delay, 0)) {
                 
-                                retRes71820 := (<-this.Sleep(delay))
-                                PanicOnError(retRes71820)
+                                retRes97020 := (<-this.Sleep(delay))
+                                PanicOnError(retRes97020)
                             }
                                         return nil
                                     }(this)
@@ -1032,9 +1291,9 @@ func  (this *TwofinanceCore) FetchWithRetry(method any, optionalArgs ...any) <- 
                             }()
                 		    // try block:
                             
-                                retRes70823 :=  (<-this.CallDynamically(method, params))
-                                PanicOnError(retRes70823)
-                                ch <- retRes70823
+                                retRes96023 :=  (<-this.CallDynamically(method, params))
+                                PanicOnError(retRes96023)
+                                ch <- retRes96023
                                 return nil
                 		    
                 	    }(this)

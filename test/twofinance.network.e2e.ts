@@ -17,6 +17,10 @@ const orderPrice = Number (process.env.TWO_FINANCE_CCXT_E2E_ORDER_PRICE || '5000
 const apiKey = process.env.TWO_FINANCE_CCXT_E2E_API_KEY;
 const secret = process.env.TWO_FINANCE_CCXT_E2E_SECRET;
 const accountId = process.env.TWO_FINANCE_CCXT_E2E_ACCOUNT_ID;
+const walletIdValue = process.env.TWO_FINANCE_CCXT_E2E_WALLET_ID || accountId;
+const walletId = walletIdValue === undefined ? undefined : Number (walletIdValue);
+const symbolIdValue = process.env.TWO_FINANCE_CCXT_E2E_SYMBOL_ID;
+const symbolId = symbolIdValue === undefined ? undefined : Number (symbolIdValue);
 const credentialsConfigured = apiKey !== undefined && secret !== undefined && accountId !== undefined;
 
 const exchange = new twofinance ({
@@ -35,6 +39,8 @@ const exchange = new twofinance ({
         orderTransport: matchEngineWsURL ? 'websocket' : 'rest',
         orderWsTimeout: 5000,
         accountId,
+        walletId: Number.isSafeInteger (walletId) ? walletId : undefined,
+        symbolIds: Number.isSafeInteger (symbolId) ? { [marketSymbol]: symbolId } : {},
     },
 });
 exchange.fetchImplementation = fetch;
@@ -82,6 +88,9 @@ assert.equal (initialOrderBook.symbol, marketSymbol);
 if (writeEnabled) {
     if (!credentialsConfigured) {
         throw new Error ('write E2E requires explicit API key, secret and test account ID');
+    }
+    if (matchEngineWsURL && (!Number.isSafeInteger (walletId) || !Number.isSafeInteger (symbolId))) {
+        throw new Error ('Match Engine write E2E requires numeric TWO_FINANCE_CCXT_E2E_WALLET_ID and TWO_FINANCE_CCXT_E2E_SYMBOL_ID');
     }
     const created = await exchange.createOrder (marketSymbol, 'limit', 'buy', orderAmount, orderPrice, { clientOrderId: 'network-e2e-client-1' });
     try {

@@ -24,7 +24,7 @@ public class TwofinanceCore extends TwofinanceApi
             put( "name", "2Finance" );
             put( "countries", new java.util.ArrayList<Object>(java.util.Arrays.asList()) );
             put( "rateLimit", 100 );
-            put( "version", "v1" );
+            put( "version", "v2" );
             put( "precisionMode", DECIMAL_PLACES );
             put( "has", new java.util.HashMap<String, Object>() {{
                 put( "CORS", true );
@@ -77,33 +77,33 @@ public class TwofinanceCore extends TwofinanceApi
             put( "api", new java.util.HashMap<String, Object>() {{
                 put( "public", new java.util.HashMap<String, Object>() {{
                     put( "get", new java.util.HashMap<String, Object>() {{
-                        put( "api/v1/exchange/markets", 1 );
-                        put( "api/v1/exchange/markets/{market}", 1 );
-                        put( "api/v1/exchange/markets/{market}/ticker", 1 );
-                        put( "api/v1/exchange/markets/{market}/orderbook", 1 );
-                        put( "api/v1/exchange/markets/{market}/trades", 1 );
-                        put( "api/v1/exchange/markets/{market}/ohlcv", 1 );
-                        put( "api/v1/exchange/time", 1 );
-                        put( "api/v1/exchange/status", 1 );
-                        put( "api/v1/exchange/audit/batches/{batch_id}", 1 );
-                        put( "api/v1/exchange/audit/events/{event_id}", 1 );
-                        put( "api/v1/exchange/audit/sequences/{engine_id}/{sequence}", 1 );
-                        put( "api/v1/exchange/recovery/{engine_id}", 1 );
+                        put( "api/v2/exchange/markets", 1 );
+                        put( "api/v2/exchange/markets/{market}", 1 );
+                        put( "api/v2/exchange/markets/{market}/ticker", 1 );
+                        put( "api/v2/exchange/markets/{market}/orderbook", 1 );
+                        put( "api/v2/exchange/markets/{market}/trades", 1 );
+                        put( "api/v2/exchange/markets/{market}/ohlcv", 1 );
+                        put( "api/v2/exchange/time", 1 );
+                        put( "api/v2/exchange/status", 1 );
+                        put( "api/v2/exchange/audit/batches/{batch_id}", 1 );
+                        put( "api/v2/exchange/audit/events/{event_id}", 1 );
+                        put( "api/v2/exchange/audit/sequences/{engine_id}/{sequence}", 1 );
+                        put( "api/v2/exchange/recovery/{engine_id}", 1 );
                     }} );
                 }} );
                 put( "private", new java.util.HashMap<String, Object>() {{
                     put( "get", new java.util.HashMap<String, Object>() {{
-                        put( "api/v1/exchange/account/balance", 1 );
-                        put( "api/v1/exchange/orders/{order_id}", 1 );
-                        put( "api/v1/exchange/orders/open", 1 );
-                        put( "api/v1/exchange/orders/closed", 1 );
-                        put( "api/v1/exchange/my/trades", 1 );
+                        put( "api/v2/exchange/account/balance", 1 );
+                        put( "api/v2/exchange/orders/{order_id}", 1 );
+                        put( "api/v2/exchange/orders/open", 1 );
+                        put( "api/v2/exchange/orders/closed", 1 );
+                        put( "api/v2/exchange/my/trades", 1 );
                     }} );
                     put( "post", new java.util.HashMap<String, Object>() {{
-                        put( "api/v1/exchange/orders", 1 );
+                        put( "api/v2/exchange/orders", 1 );
                     }} );
                     put( "delete", new java.util.HashMap<String, Object>() {{
-                        put( "api/v1/exchange/orders/{order_id}", 1 );
+                        put( "api/v2/exchange/orders/{order_id}", 1 );
                     }} );
                 }} );
             }} );
@@ -133,6 +133,9 @@ public class TwofinanceCore extends TwofinanceApi
                 put( "orderTransport", "websocket" );
                 put( "orderWsTimeout", 10000 );
                 put( "accountId", null );
+                put( "walletId", null );
+                put( "engineId", null );
+                put( "symbolIds", new java.util.HashMap<String, Object>() {{}} );
                 put( "tradesLimit", 1000 );
             }} );
         }});
@@ -143,6 +146,112 @@ public class TwofinanceCore extends TwofinanceApi
         return encodeURIComponent(marketId);
     }
 
+    public Object matchEngineSymbolId(Object market, Object... optionalArgs)
+    {
+        Object parameters = Helpers.getArg(optionalArgs, 0, new java.util.HashMap<String, Object>() {{}});
+        Object symbolId = this.safeInteger2(parameters, "symbolId", "symbol_id");
+        if (Helpers.isTrue(Helpers.isEqual(symbolId, null)))
+        {
+            Object info = this.safeDict(market, "info", new java.util.HashMap<String, Object>() {{}});
+            symbolId = this.safeInteger2(info, "symbol_id", "symbolId");
+        }
+        if (Helpers.isTrue(Helpers.isEqual(symbolId, null)))
+        {
+            Object symbolIds = this.safeDict(this.options, "symbolIds", new java.util.HashMap<String, Object>() {{}});
+            symbolId = this.safeInteger2(symbolIds, Helpers.GetValue(market, "id"), Helpers.GetValue(market, "symbol"));
+        }
+        return symbolId;
+    }
+
+    public Object matchEngineWalletId(Object... optionalArgs)
+    {
+        Object parameters = Helpers.getArg(optionalArgs, 0, new java.util.HashMap<String, Object>() {{}});
+        Object configuredWalletId = this.safeInteger2(this.options, "walletId", "accountId");
+        return this.safeIntegerN(parameters, new java.util.ArrayList<Object>(java.util.Arrays.asList("walletId", "wallet_id", "accountId", "account_id")), configuredWalletId);
+    }
+
+    public Object normalizeMatchEngineEvent(Object message)
+    {
+        Object schema = this.safeString(message, "schema");
+        Object version = this.safeInteger(message, "version", 3);
+        if (Helpers.isTrue(Helpers.isTrue(!Helpers.isEqual(schema, null)) && Helpers.isTrue(Helpers.isEqual(Helpers.getIndexOf(schema, "matchengine.event."), 0))))
+        {
+            Object supported = Helpers.isTrue((Helpers.isTrue(Helpers.isEqual(schema, "matchengine.event.v2")) && Helpers.isTrue(Helpers.isEqual(version, 2)))) || Helpers.isTrue((Helpers.isTrue(Helpers.isEqual(schema, "matchengine.event.v3")) && Helpers.isTrue(Helpers.isEqual(version, 3))));
+            if (!Helpers.isTrue(supported))
+            {
+                throw new ExchangeError((String)Helpers.add(Helpers.add(Helpers.add(Helpers.add(this.id, " unsupported Match Engine event schema/version: "), schema), "/"), version)) ;
+            }
+        }
+        Object payload = this.safeDict(message, "payload");
+        if (Helpers.isTrue(Helpers.isEqual(payload, null)))
+        {
+            return message;
+        }
+        Object eventVar = this.extend(new java.util.HashMap<String, Object>() {{}}, payload);
+        Object envelopeKeys = new java.util.ArrayList<Object>(java.util.Arrays.asList("schema", "version", "engine_id", "sequence", "event_id", "event_type", "symbol_id", "market", "timestamp_ns"));
+        for (var i = 0; Helpers.isLessThan(i, Helpers.getArrayLength(envelopeKeys)); i++)
+        {
+            Object key = Helpers.GetValue(envelopeKeys, i);
+            if (Helpers.isTrue(!Helpers.isTrue((Helpers.inOp(eventVar, key))) && Helpers.isTrue((Helpers.inOp(message, key)))))
+            {
+                Helpers.addElementToObject(eventVar, key, Helpers.GetValue(message, key));
+            }
+        }
+        return eventVar;
+    }
+
+    public Object matchEngineTimestamp(Object message)
+    {
+        Object timestampMs = this.safeInteger(message, "timestamp_ms");
+        if (Helpers.isTrue(!Helpers.isEqual(timestampMs, null)))
+        {
+            return timestampMs;
+        }
+        Object timestampNs = this.safeNumber(message, "timestamp_ns");
+        if (Helpers.isTrue(!Helpers.isEqual(timestampNs, null)))
+        {
+            return (Math.floor(Double.parseDouble(Helpers.toString(Helpers.divide(timestampNs, 1000000)))));
+        }
+        Object timestamp = this.safeNumber(message, "timestamp");
+        if (Helpers.isTrue(Helpers.isEqual(timestamp, null)))
+        {
+            return null;
+        }
+        if (Helpers.isTrue(Helpers.isGreaterThan(timestamp, 1000000000000000L)))
+        {
+            return (Math.floor(Double.parseDouble(Helpers.toString(Helpers.divide(timestamp, 1000000)))));
+        }
+        if (Helpers.isTrue(Helpers.isLessThan(timestamp, 1000000000000L)))
+        {
+            return (Math.floor(Double.parseDouble(Helpers.toString(Helpers.multiply(timestamp, 1000)))));
+        }
+        return (Math.floor(Double.parseDouble(Helpers.toString(timestamp))));
+    }
+
+    public Object marketFromMatchEngineMessage(Object message)
+    {
+        Object eventVar = this.normalizeMatchEngineEvent(message);
+        Object marketId = this.safeString2(eventVar, "market", "symbol");
+        if (Helpers.isTrue(!Helpers.isEqual(marketId, null)))
+        {
+            return this.safeMarket(marketId);
+        }
+        Object symbolId = this.safeInteger2(eventVar, "symbol_id", "symbolId");
+        if (Helpers.isTrue(!Helpers.isEqual(symbolId, null)))
+        {
+            Object symbols = Helpers.objectKeys(this.markets);
+            for (var i = 0; Helpers.isLessThan(i, Helpers.getArrayLength(symbols)); i++)
+            {
+                Object market = Helpers.GetValue(this.markets, Helpers.GetValue(symbols, i));
+                if (Helpers.isTrue(Helpers.isEqual(this.matchEngineSymbolId(market), symbolId)))
+                {
+                    return market;
+                }
+            }
+        }
+        throw new BadSymbol((String)Helpers.add(this.id, " could not resolve market from Match Engine message")) ;
+    }
+
     public Object parseMarket(Object market)
     {
         Object id = this.safeString2(market, "id", "market");
@@ -151,6 +260,7 @@ public class TwofinanceCore extends TwofinanceApi
         Object base = this.safeString(market, "base", this.safeString(parts, 0));
         Object quote = this.safeString(market, "quote", this.safeString(parts, 1));
         Object type = this.safeString(market, "type", "spot");
+        Object precision = this.safeDict(market, "precision", new java.util.HashMap<String, Object>() {{}});
         return new java.util.HashMap<String, Object>() {{
             put( "id", id );
             put( "symbol", symbol );
@@ -177,7 +287,10 @@ public class TwofinanceCore extends TwofinanceApi
             put( "expiryDatetime", null );
             put( "strike", null );
             put( "optionType", null );
-            put( "precision", TwofinanceCore.this.safeValue(market, "precision", new java.util.HashMap<String, Object>() {{}}) );
+            put( "precision", new java.util.HashMap<String, Object>() {{
+                put( "amount", TwofinanceCore.this.safeInteger(precision, "amount") );
+                put( "price", TwofinanceCore.this.safeInteger(precision, "price") );
+            }} );
             put( "limits", TwofinanceCore.this.safeValue(market, "limits", new java.util.HashMap<String, Object>() {{}}) );
             put( "created", null );
             put( "info", market );
@@ -190,7 +303,7 @@ public class TwofinanceCore extends TwofinanceApi
         return java.util.concurrent.CompletableFuture.supplyAsync(() -> {
 
             Object parameters = Helpers.getArg(optionalArgs, 0, new java.util.HashMap<String, Object>() {{}});
-            Object response = (this.fetchWithRetry("publicGetApiV1ExchangeMarkets", parameters)).join();
+            Object response = (this.fetchWithRetry("publicGetApiV2ExchangeMarkets", parameters)).join();
             Object markets = this.safeList(response, "markets", response);
             return this.parseMarkets(markets);
         });
@@ -203,7 +316,7 @@ public class TwofinanceCore extends TwofinanceApi
         return java.util.concurrent.CompletableFuture.supplyAsync(() -> {
 
             Object parameters = Helpers.getArg(optionalArgs, 0, new java.util.HashMap<String, Object>() {{}});
-            Object response = (this.fetchWithRetry("publicGetApiV1ExchangeTime", parameters)).join();
+            Object response = (this.fetchWithRetry("publicGetApiV2ExchangeTime", parameters)).join();
             return this.safeInteger2(response, "timestamp_ms", "server_time");
         });
 
@@ -249,7 +362,7 @@ public class TwofinanceCore extends TwofinanceApi
             Object parameters = Helpers.getArg(optionalArgs, 0, new java.util.HashMap<String, Object>() {{}});
             (this.loadMarkets()).join();
             Object market = this.market(symbol);
-            Object response = (this.fetchWithRetry("publicGetApiV1ExchangeMarketsMarketTicker", this.extend(new java.util.HashMap<String, Object>() {{
+            Object response = (this.fetchWithRetry("publicGetApiV2ExchangeMarketsMarketTicker", this.extend(new java.util.HashMap<String, Object>() {{
                 put( "market", TwofinanceCore.this.encodeMarketId(Helpers.GetValue(market, "id")) );
             }}, parameters))).join();
             return this.parseTicker(response, market);
@@ -288,7 +401,7 @@ public class TwofinanceCore extends TwofinanceApi
             {
                 Helpers.addElementToObject(request, "limit", limit);
             }
-            Object response = (this.fetchWithRetry("publicGetApiV1ExchangeMarketsMarketOrderbook", this.extend(request, parameters))).join();
+            Object response = (this.fetchWithRetry("publicGetApiV2ExchangeMarketsMarketOrderbook", this.extend(request, parameters))).join();
             Object timestamp = this.safeInteger2(response, "timestamp_ms", "timestamp");
             return this.parseOrderBook(response, Helpers.GetValue(market, "symbol"), timestamp, "bids", "asks", "price", "amount");
         });
@@ -314,38 +427,87 @@ public class TwofinanceCore extends TwofinanceApi
     public Object parseTrade(Object trade, Object... optionalArgs)
     {
         Object market = Helpers.getArg(optionalArgs, 0, null);
+        Object rawTrade = trade;
+        trade = this.normalizeMatchEngineEvent(trade);
         Object marketId = this.safeString2(trade, "market", "symbol");
         market = this.safeMarket(marketId, market);
-        Object timestamp = this.safeInteger2(trade, "timestamp_ms", "timestamp");
+        Object timestamp = this.matchEngineTimestamp(trade);
         Object price = this.safeString(trade, "price");
-        Object amount = this.safeString2(trade, "amount", "base_amount");
-        Object cost = this.safeString2(trade, "cost", "quote_amount");
+        Object amount = this.safeStringN(trade, new java.util.ArrayList<Object>(java.util.Arrays.asList("gross_base_amount", "amount", "base_amount", "quantity")));
+        Object cost = this.safeStringN(trade, new java.util.ArrayList<Object>(java.util.Arrays.asList("gross_quote_amount", "cost", "quote_amount", "quote_quantity", "value")));
+        Object side = this.safeStringLower(trade, "side");
         Object feeCost = this.safeString(trade, "fee_amount");
+        Object feeCurrency = this.safeString(trade, "fee_asset");
+        Object feeAsset = this.safeValue(trade, "fee_asset");
+        if (Helpers.isTrue(Helpers.isTrue(!Helpers.isEqual(this.safeValue(trade, "buyer_fee_asset"), null)) || Helpers.isTrue(!Helpers.isEqual(this.safeValue(trade, "seller_fee_asset"), null))))
+        {
+            if (Helpers.isTrue(Helpers.isEqual(side, "buy")))
+            {
+                feeCost = this.safeString(trade, "buyer_fee_amount");
+                feeCurrency = this.safeString(trade, "buyer_fee_asset");
+            } else if (Helpers.isTrue(Helpers.isEqual(side, "sell")))
+            {
+                feeCost = this.safeString(trade, "seller_fee_amount");
+                feeCurrency = this.safeString(trade, "seller_fee_asset");
+            }
+        } else if (Helpers.isTrue(Helpers.isTrue(!Helpers.isEqual(feeAsset, null)) && Helpers.isTrue((feeAsset instanceof java.util.Map))))
+        {
+            if (Helpers.isTrue(Helpers.isEqual(side, "buy")))
+            {
+                feeCost = this.safeString2(trade, "buyer_fee_amount", "buyer_fee");
+                feeCurrency = this.safeString(trade, "base_asset", Helpers.GetValue(market, "base"));
+            } else if (Helpers.isTrue(Helpers.isEqual(side, "sell")))
+            {
+                feeCost = this.safeString2(trade, "seller_fee_amount", "seller_fee");
+                feeCurrency = this.safeString(trade, "quote_asset", Helpers.GetValue(market, "quote"));
+            }
+        }
         Object fee = null;
-        if (Helpers.isTrue(!Helpers.isEqual(feeCost, null)))
+        if (Helpers.isTrue(Helpers.isTrue(!Helpers.isEqual(feeCost, null)) && Helpers.isTrue(!Helpers.isEqual(feeCurrency, null))))
         {
             final Object finalFeeCost = feeCost;
+            final Object finalFeeCurrency = feeCurrency;
             fee = new java.util.HashMap<String, Object>() {{
                 put( "cost", finalFeeCost );
-                put( "currency", TwofinanceCore.this.safeString(trade, "fee_asset") );
+                put( "currency", finalFeeCurrency );
             }};
         }
+        Object orderId = this.safeStringN(trade, new java.util.ArrayList<Object>(java.util.Arrays.asList("order", "order_id")));
+        if (Helpers.isTrue(Helpers.isEqual(orderId, null)))
+        {
+            orderId = ((Helpers.isTrue((Helpers.isEqual(side, "buy"))))) ? this.safeString(trade, "buyer_order_id") : this.safeString(trade, "seller_order_id");
+        }
+        if (Helpers.isTrue(Helpers.isEqual(orderId, null)))
+        {
+            orderId = this.safeStringN(trade, new java.util.ArrayList<Object>(java.util.Arrays.asList("taker_order_id", "maker_order_id")));
+        }
+        Object takerOrMaker = this.safeString2(trade, "takerOrMaker", "liquidity");
+        Object liquidity = this.safeDict(trade, "liquidity");
+        if (Helpers.isTrue(Helpers.isTrue(!Helpers.isEqual(liquidity, null)) && Helpers.isTrue(!Helpers.isEqual(side, null))))
+        {
+            Object liquiditySide = ((Helpers.isTrue((Helpers.isEqual(side, "buy"))))) ? "buyer" : "seller";
+            takerOrMaker = this.safeStringLower(liquidity, liquiditySide);
+        }
+        final Object finalTrade = trade;
+        final Object finalOrderId = orderId;
         final Object finalMarket = market;
+        final Object finalSide = side;
+        final Object finalTakerOrMaker = takerOrMaker;
         final Object finalFee = fee;
         return this.safeTrade(new java.util.HashMap<String, Object>() {{
-            put( "id", TwofinanceCore.this.safeString2(trade, "id", "trade_id") );
-            put( "order", TwofinanceCore.this.safeString2(trade, "order", "order_id") );
+            put( "id", TwofinanceCore.this.safeString2(finalTrade, "id", "trade_id") );
+            put( "order", finalOrderId );
             put( "timestamp", timestamp );
             put( "datetime", TwofinanceCore.this.iso8601(timestamp) );
             put( "symbol", Helpers.GetValue(finalMarket, "symbol") );
-            put( "type", TwofinanceCore.this.safeString(trade, "type") );
-            put( "side", TwofinanceCore.this.safeString(trade, "side") );
-            put( "takerOrMaker", TwofinanceCore.this.safeString2(trade, "takerOrMaker", "liquidity") );
+            put( "type", TwofinanceCore.this.safeStringLower(finalTrade, "order_type", TwofinanceCore.this.safeStringLower(finalTrade, "type")) );
+            put( "side", finalSide );
+            put( "takerOrMaker", finalTakerOrMaker );
             put( "price", price );
             put( "amount", amount );
             put( "cost", cost );
             put( "fee", finalFee );
-            put( "info", trade );
+            put( "info", rawTrade );
         }}, market);
     }
 
@@ -370,7 +532,7 @@ public class TwofinanceCore extends TwofinanceApi
             {
                 Helpers.addElementToObject(request, "limit", limit);
             }
-            Object response = (this.fetchWithRetry("publicGetApiV1ExchangeMarketsMarketTrades", this.extend(request, parameters))).join();
+            Object response = (this.fetchWithRetry("publicGetApiV2ExchangeMarketsMarketTrades", this.extend(request, parameters))).join();
             Object trades = this.safeList(response, "trades", response);
             return this.parseTrades(trades, market, since, limit);
         });
@@ -415,10 +577,22 @@ public class TwofinanceCore extends TwofinanceApi
             {
                 (this.loadHttpProxyAgent()).join();
             }
+            Object symbolId = this.matchEngineSymbolId(market, parameters);
+            if (Helpers.isTrue(Helpers.isEqual(symbolId, null)))
+            {
+                throw new ArgumentsRequired((String)Helpers.add(Helpers.add(Helpers.add(this.id, " requires a Match Engine symbolId for "), Helpers.GetValue(market, "symbol")), "; return symbol_id from fetchMarkets, set options.symbolIds, or pass params.symbolId")) ;
+            }
+            parameters = this.omit(parameters, new java.util.ArrayList<Object>(java.util.Arrays.asList("symbolId", "symbol_id")));
+            Object streamTypes = new java.util.HashMap<String, Object>() {{
+                put( "orderbook", "BOOK" );
+                put( "trades", "TRADE" );
+                put( "ticker", "TRADE" );
+            }};
+            Object streamType = this.safeString(streamTypes, channel, ((String)channel).toUpperCase());
+            final Object finalSymbolId = symbolId;
             Object message = this.extend(new java.util.HashMap<String, Object>() {{
-                put( "op", "subscribe" );
-                put( "channel", channel );
-                put( "market", Helpers.GetValue(market, "id") );
+                put( "method", "subscribe" );
+                put( "params", new java.util.ArrayList<Object>(java.util.Arrays.asList(Helpers.add(Helpers.add(String.valueOf(finalSymbolId), "@"), streamType))) );
             }}, parameters);
             return (this.watch(url, messageHash, message, messageHash)).join();
         });
@@ -464,7 +638,7 @@ public class TwofinanceCore extends TwofinanceApi
             {
                 Helpers.addElementToObject(request, "until", until);
             }
-            Object response = (this.fetchWithRetry("publicGetApiV1ExchangeMarketsMarketOhlcv", this.extend(request, parameters))).join();
+            Object response = (this.fetchWithRetry("publicGetApiV2ExchangeMarketsMarketOhlcv", this.extend(request, parameters))).join();
             Object candles = this.safeList2(response, "ohlcv", "candles", response);
             return this.parseOHLCVs(candles, market, timeframe, since, limit);
         });
@@ -474,6 +648,10 @@ public class TwofinanceCore extends TwofinanceApi
     public Object parseOrderStatus(Object status)
     {
         Object statuses = new java.util.HashMap<String, Object>() {{
+            put( "0", "canceled" );
+            put( "1", "open" );
+            put( "2", "closed" );
+            put( "3", "open" );
             put( "accepted", "open" );
             put( "open", "open" );
             put( "partially_filled", "open" );
@@ -490,42 +668,68 @@ public class TwofinanceCore extends TwofinanceApi
     public Object parseOrder(Object order, Object... optionalArgs)
     {
         Object market = Helpers.getArg(optionalArgs, 0, null);
+        Object rawOrder = order;
+        order = this.normalizeMatchEngineEvent(order);
+        Object orderSnapshot = this.safeDict(order, "order_snapshot");
+        if (Helpers.isTrue(!Helpers.isEqual(orderSnapshot, null)))
+        {
+            order = this.extend(order, orderSnapshot);
+        }
         Object marketId = this.safeString2(order, "market", "symbol");
         market = this.safeMarket(marketId, market);
-        Object timestamp = this.safeInteger2(order, "timestamp_ms", "created_at_ms");
+        Object timestamp = this.safeInteger2(order, "timestamp_ms", "created_at_ms", this.matchEngineTimestamp(order));
         Object feeCost = this.safeString(order, "fee_amount");
         Object fee = null;
         if (Helpers.isTrue(!Helpers.isEqual(feeCost, null)))
         {
             final Object finalFeeCost = feeCost;
+            final Object finalOrder = order;
             fee = new java.util.HashMap<String, Object>() {{
                 put( "cost", finalFeeCost );
-                put( "currency", TwofinanceCore.this.safeString(order, "fee_asset") );
+                put( "currency", TwofinanceCore.this.safeString(finalOrder, "fee_asset") );
             }};
         }
+        Object status = this.safeString2(order, "status", "order_status");
+        if (Helpers.isTrue(Helpers.isEqual(status, null)))
+        {
+            Object eventType = this.safeString(order, "event_type");
+            Object eventStatuses = new java.util.HashMap<String, Object>() {{
+                put( "ORDER_ACCEPTED", "open" );
+                put( "ORDER_UPDATED", "open" );
+                put( "ORDER_MODIFIED", "open" );
+                put( "ORDER_REPLACED", "open" );
+                put( "ORDER_REDUCED", "open" );
+                put( "ORDER_EXECUTED", "open" );
+                put( "ORDER_CANCELED", "canceled" );
+                put( "ORDER_REJECTED", "rejected" );
+            }};
+            status = this.safeString(eventStatuses, eventType);
+        }
+        final Object finalOrder_2 = order;
+        final Object finalStatus = status;
         final Object finalMarket = market;
         final Object finalFee = fee;
         return this.safeOrder(new java.util.HashMap<String, Object>() {{
-            put( "id", TwofinanceCore.this.safeString2(order, "id", "order_id") );
-            put( "clientOrderId", TwofinanceCore.this.safeString(order, "client_order_id") );
-            put( "info", order );
+            put( "id", TwofinanceCore.this.safeStringN(finalOrder_2, new java.util.ArrayList<Object>(java.util.Arrays.asList("id", "order_id", "client_order_id"))) );
+            put( "clientOrderId", TwofinanceCore.this.safeString(finalOrder_2, "client_order_id") );
+            put( "info", rawOrder );
             put( "timestamp", timestamp );
             put( "datetime", TwofinanceCore.this.iso8601(timestamp) );
-            put( "lastTradeTimestamp", TwofinanceCore.this.safeInteger(order, "last_trade_timestamp_ms") );
-            put( "status", TwofinanceCore.this.parseOrderStatus(TwofinanceCore.this.safeString(order, "status")) );
+            put( "lastTradeTimestamp", TwofinanceCore.this.safeInteger(finalOrder_2, "last_trade_timestamp_ms") );
+            put( "status", TwofinanceCore.this.parseOrderStatus(finalStatus) );
             put( "symbol", Helpers.GetValue(finalMarket, "symbol") );
-            put( "type", TwofinanceCore.this.safeString(order, "type") );
-            put( "timeInForce", TwofinanceCore.this.safeString(order, "time_in_force") );
-            put( "postOnly", TwofinanceCore.this.safeBool(order, "post_only") );
-            put( "side", TwofinanceCore.this.safeString(order, "side") );
-            put( "price", TwofinanceCore.this.safeString(order, "price") );
+            put( "type", TwofinanceCore.this.safeStringLower2(finalOrder_2, "type", "order_type") );
+            put( "timeInForce", TwofinanceCore.this.safeString(finalOrder_2, "time_in_force") );
+            put( "postOnly", TwofinanceCore.this.safeBool(finalOrder_2, "post_only") );
+            put( "side", TwofinanceCore.this.safeStringLower(finalOrder_2, "side") );
+            put( "price", TwofinanceCore.this.safeString(finalOrder_2, "price") );
             put( "triggerPrice", null );
-            put( "cost", TwofinanceCore.this.safeString(order, "cost") );
-            put( "amount", TwofinanceCore.this.safeString(order, "amount") );
-            put( "filled", TwofinanceCore.this.safeString(order, "filled") );
-            put( "remaining", TwofinanceCore.this.safeString(order, "remaining") );
+            put( "cost", TwofinanceCore.this.safeString(finalOrder_2, "cost") );
+            put( "amount", TwofinanceCore.this.safeString2(finalOrder_2, "amount", "quantity") );
+            put( "filled", TwofinanceCore.this.safeString2(finalOrder_2, "filled", "executed_quantity") );
+            put( "remaining", TwofinanceCore.this.safeString2(finalOrder_2, "remaining", "leaves_quantity") );
             put( "fee", finalFee );
-            put( "average", TwofinanceCore.this.safeString(order, "average") );
+            put( "average", TwofinanceCore.this.safeString(finalOrder_2, "average") );
             put( "trades", null );
         }}, market);
     }
@@ -558,13 +762,55 @@ public class TwofinanceCore extends TwofinanceApi
             {
                 Helpers.addElementToObject(request, "time_in_force", timeInForce);
             }
+            Object transport = this.safeString(this.options, "orderTransport", "websocket");
+            if (Helpers.isTrue(Helpers.isEqual(transport, "websocket")))
+            {
+                Object walletId = this.matchEngineWalletId(parameters);
+                Object symbolId = this.matchEngineSymbolId(market, parameters);
+                if (Helpers.isTrue(Helpers.isTrue(Helpers.isEqual(walletId, null)) || Helpers.isTrue(Helpers.isEqual(symbolId, null))))
+                {
+                    throw new ArgumentsRequired((String)Helpers.add(this.id, " createOrder via Match Engine WebSocket requires walletId and symbolId")) ;
+                }
+                Object idempotencyKey = this.safeString2(parameters, "idempotencyKey", "idempotency_key", clientOrderId);
+                Object engineId = this.safeString2(parameters, "engineId", "engine_id", this.safeString(this.options, "engineId"));
+                parameters = this.omit(parameters, new java.util.ArrayList<Object>(java.util.Arrays.asList("walletId", "wallet_id", "accountId", "account_id", "symbolId", "symbol_id", "engineId", "engine_id", "idempotencyKey", "idempotency_key")));
+                final Object finalWalletId = walletId;
+                final Object finalSymbolId = symbolId;
+                Object command = new java.util.HashMap<String, Object>() {{
+                    put( "schema", "matchengine.order_command.v2" );
+                    put( "version", 2 );
+                    put( "message_type", "ORDER" );
+                    put( "operation", "ADD" );
+                    put( "client_order_id", clientOrderId );
+                    put( "idempotency_key", idempotencyKey );
+                    put( "wallet_id", finalWalletId );
+                    put( "symbol_id", finalSymbolId );
+                    put( "market", Helpers.GetValue(market, "id") );
+                    put( "side", ((String)side).toUpperCase() );
+                    put( "order_type", ((String)type).toUpperCase() );
+                    put( "quantity", TwofinanceCore.this.amountToPrecision(symbol, amount) );
+                }};
+                if (Helpers.isTrue(!Helpers.isEqual(engineId, null)))
+                {
+                    Helpers.addElementToObject(command, "engine_id", engineId);
+                }
+                if (Helpers.isTrue(!Helpers.isEqual(price, null)))
+                {
+                    Helpers.addElementToObject(command, "price", this.priceToPrecision(symbol, price));
+                }
+                if (Helpers.isTrue(!Helpers.isEqual(timeInForce, null)))
+                {
+                    Helpers.addElementToObject(command, "time_in_force", ((String)timeInForce).toUpperCase());
+                }
+                Object wsResponse = (this.requestOrderWs("order.create", this.extend(command, parameters))).join();
+                return this.parseOrder(wsResponse, market);
+            }
             Object defaultAccountId = this.safeString(this.options, "accountId", this.apiKey);
             Object accountId = this.safeString2(parameters, "accountId", "account_id", defaultAccountId);
             parameters = this.omit(parameters, new java.util.ArrayList<Object>(java.util.Arrays.asList("accountId", "account_id")));
             Helpers.addElementToObject(request, "account_id", accountId);
-            Object transport = this.safeString(this.options, "orderTransport", "websocket");
-            Object response = ((Helpers.isTrue((Helpers.isEqual(transport, "websocket"))))) ? (this.requestOrderWs("order.create", this.extend(request, parameters))).join() : (this.privatePostApiV1ExchangeOrders(this.extend(request, parameters))).join();
-            return this.parseOrder(response, market);
+            Object restResponse = (this.privatePostApiV2ExchangeOrders(this.extend(request, parameters))).join();
+            return this.parseOrder(restResponse, market);
         });
 
     }
@@ -582,22 +828,42 @@ public class TwofinanceCore extends TwofinanceApi
                 (this.loadMarkets()).join();
                 market = this.market(symbol);
             }
-            Object defaultAccountId = this.safeString(this.options, "accountId", this.apiKey);
-            Object accountId = this.safeString2(parameters, "accountId", "account_id", defaultAccountId);
-            parameters = this.omit(parameters, new java.util.ArrayList<Object>(java.util.Arrays.asList("accountId", "account_id")));
-            Object request = new java.util.HashMap<String, Object>() {{
-                put( "order_id", id );
-                put( "account_id", accountId );
-            }};
-            if (Helpers.isTrue(!Helpers.isEqual(market, null)))
-            {
-                Helpers.addElementToObject(request, "market", Helpers.GetValue(market, "id"));
-            }
             Object transport = this.safeString(this.options, "orderTransport", "websocket");
-            Object response = ((Helpers.isTrue((Helpers.isEqual(transport, "websocket"))))) ? (this.requestOrderWs("order.cancel", this.extend(request, parameters))).join() : (this.privateDeleteApiV1ExchangeOrdersOrderId(this.extend(new java.util.HashMap<String, Object>() {{
-        put( "order_id", id );
-    }}, parameters))).join();
-            return this.parseOrder(response, market);
+            if (Helpers.isTrue(Helpers.isEqual(transport, "websocket")))
+            {
+                Object walletId = this.matchEngineWalletId(parameters);
+                if (Helpers.isTrue(Helpers.isEqual(walletId, null)))
+                {
+                    throw new ArgumentsRequired((String)Helpers.add(this.id, " cancelOrder via Match Engine WebSocket requires walletId")) ;
+                }
+                final Object finalParameters = parameters;
+                final Object finalWalletId = walletId;
+                Object command = new java.util.HashMap<String, Object>() {{
+                    put( "schema", "matchengine.order_command.v2" );
+                    put( "version", 2 );
+                    put( "message_type", "ORDER" );
+                    put( "operation", "DELETE" );
+                    put( "client_order_id", TwofinanceCore.this.safeString2(finalParameters, "clientOrderId", "client_order_id") );
+                    put( "wallet_id", finalWalletId );
+                    put( "order_id", id );
+                }};
+                if (Helpers.isTrue(!Helpers.isEqual(market, null)))
+                {
+                    Object symbolId = this.matchEngineSymbolId(market, parameters);
+                    if (Helpers.isTrue(!Helpers.isEqual(symbolId, null)))
+                    {
+                        Helpers.addElementToObject(command, "symbol_id", symbolId);
+                    }
+                    Helpers.addElementToObject(command, "market", Helpers.GetValue(market, "id"));
+                }
+                parameters = this.omit(parameters, new java.util.ArrayList<Object>(java.util.Arrays.asList("walletId", "wallet_id", "accountId", "account_id", "symbolId", "symbol_id", "clientOrderId", "client_order_id")));
+                Object wsResponse = (this.requestOrderWs("order.cancel", this.extend(command, parameters))).join();
+                return this.parseOrder(wsResponse, market);
+            }
+            Object restResponse = (this.privateDeleteApiV2ExchangeOrdersOrderId(this.extend(new java.util.HashMap<String, Object>() {{
+                put( "order_id", id );
+            }}, parameters))).join();
+            return this.parseOrder(restResponse, market);
         });
 
     }
@@ -662,16 +928,13 @@ public class TwofinanceCore extends TwofinanceApi
                 this.throwExactlyMatchedException(Helpers.GetValue(this.exceptions, "exact"), code, feedback);
             } catch(Exception e)
             {
-                client.close();
                 client.reject(e, requestId);
                 return;
             }
             var error = new ExchangeError(feedback);
-            client.close();
             client.reject(error, requestId);
             return;
         }
-        client.close();
         client.resolve(data, requestId);
     }
 
@@ -679,9 +942,18 @@ public class TwofinanceCore extends TwofinanceApi
     {
         Object rawChannel = this.safeString2(message, "channel", "topic");
         Object channel = this.normalizeMarketDataChannel(rawChannel);
+        Object eventVar = this.normalizeMatchEngineEvent(message);
+        Object eventType = this.safeStringUpper(eventVar, "event_type");
+        Object legacyType = this.safeInteger(message, "type");
         if (Helpers.isTrue(Helpers.isEqual(channel, null)))
         {
-            return;
+            if (Helpers.isTrue(Helpers.isTrue(Helpers.isTrue(Helpers.isTrue(Helpers.isEqual(eventType, "TRADE")) || Helpers.isTrue(Helpers.isEqual(eventType, "TRADE_EXECUTED"))) || Helpers.isTrue(Helpers.isEqual(eventType, "ORDER_TRADE"))) || Helpers.isTrue(Helpers.isEqual(legacyType, 8))))
+            {
+                channel = "trades";
+            } else if (Helpers.isTrue(Helpers.isTrue(Helpers.isTrue(Helpers.isTrue(Helpers.isTrue(Helpers.isTrue(Helpers.isTrue(Helpers.isTrue(Helpers.isEqual(eventType, "BOOK_UPDATED")) || Helpers.isTrue(Helpers.isEqual(eventType, "ORDER_BOOK_SNAPSHOT"))) || Helpers.isTrue(Helpers.isEqual(eventType, "BOOK_SNAPSHOT"))) || Helpers.isTrue(Helpers.isEqual(eventType, "ORDER_BOOK_DIFF"))) || Helpers.isTrue(Helpers.isEqual(eventType, "BOOK_DIFF"))) || Helpers.isTrue(Helpers.isEqual(eventType, "LEVEL_UPDATED"))) || Helpers.isTrue(Helpers.isEqual(legacyType, 5))) || Helpers.isTrue(Helpers.isEqual(legacyType, 6))))
+            {
+                channel = "orderbook";
+            }
         }
         if (Helpers.isTrue(Helpers.isEqual(channel, "orderbook")))
         {
@@ -721,14 +993,34 @@ public class TwofinanceCore extends TwofinanceApi
         return this.safeValue2(message, "data", "payload", message);
     }
 
+    public Object normalizeMatchEngineLevels(Object levels)
+    {
+        Object result = new java.util.ArrayList<Object>(java.util.Arrays.asList());
+        for (var i = 0; Helpers.isLessThan(i, Helpers.getArrayLength(levels)); i++)
+        {
+            Object level = Helpers.GetValue(levels, i);
+            if (Helpers.isTrue(Helpers.isArray(level)))
+            {
+                ((java.util.List<Object>)result).add(level);
+            } else
+            {
+                ((java.util.List<Object>)result).add(new java.util.ArrayList<Object>(java.util.Arrays.asList(this.safeValue(level, "price"), this.safeValue2(level, "quantity", "amount"))));
+            }
+        }
+        return result;
+    }
+
     public void handleOrderBookMessage(Object client, Object message)
     {
-        Object marketId = this.safeString2(message, "market", "symbol");
-        Object market = this.safeMarket(marketId);
+        Object market = this.marketFromMatchEngineMessage(message);
         Object symbol = Helpers.GetValue(market, "symbol");
-        Object data = this.marketDataPayload(message);
-        Object timestamp = this.safeInteger2(data, "timestamp_ms", "timestamp", this.safeInteger2(message, "timestamp_ms", "timestamp"));
-        Object snapshot = this.parseOrderBook(data, symbol, timestamp);
+        Object data = this.normalizeMatchEngineEvent(this.marketDataPayload(message));
+        Object timestamp = this.matchEngineTimestamp(this.extend(new java.util.HashMap<String, Object>() {{}}, message, data));
+        Object normalized = this.extend(new java.util.HashMap<String, Object>() {{}}, data, new java.util.HashMap<String, Object>() {{
+            put( "bids", TwofinanceCore.this.normalizeMatchEngineLevels(TwofinanceCore.this.safeList(data, "bids", new java.util.ArrayList<Object>(java.util.Arrays.asList()))) );
+            put( "asks", TwofinanceCore.this.normalizeMatchEngineLevels(TwofinanceCore.this.safeList(data, "asks", new java.util.ArrayList<Object>(java.util.Arrays.asList()))) );
+        }});
+        Object snapshot = this.parseOrderBook(normalized, symbol, timestamp);
         Object orderbook = null;
         if (!Helpers.isTrue((Helpers.inOp(this.orderbooks, symbol))))
         {
@@ -746,8 +1038,7 @@ public class TwofinanceCore extends TwofinanceApi
 
     public void handleTradesMessage(Object client, Object message)
     {
-        Object marketId = this.safeString2(message, "market", "symbol");
-        Object market = this.safeMarket(marketId);
+        Object market = this.marketFromMatchEngineMessage(message);
         Object symbol = Helpers.GetValue(market, "symbol");
         Object stored = this.safeValue(this.trades, symbol);
         if (Helpers.isTrue(Helpers.isEqual(stored, null)))
@@ -757,7 +1048,18 @@ public class TwofinanceCore extends TwofinanceApi
             Helpers.addElementToObject(this.trades, symbol, stored);
         }
         Object data = this.marketDataPayload(message);
-        Object trades = ((Helpers.isTrue(Helpers.isArray(data)))) ? data : this.safeList2(data, "trades", "items", new java.util.ArrayList<Object>(java.util.Arrays.asList(data)));
+        Object isEvent = Helpers.isTrue(Helpers.isTrue(!Helpers.isEqual(this.safeValue(message, "event_type"), null)) || Helpers.isTrue(!Helpers.isEqual(this.safeValue(message, "schema"), null))) || Helpers.isTrue(Helpers.isEqual(this.safeInteger(message, "type"), 8));
+        Object trades = null;
+        if (Helpers.isTrue(isEvent))
+        {
+            trades = new java.util.ArrayList<Object>(java.util.Arrays.asList(message));
+        } else if (Helpers.isTrue(Helpers.isArray(data)))
+        {
+            trades = data;
+        } else
+        {
+            trades = this.safeList2(data, "trades", "items", new java.util.ArrayList<Object>(java.util.Arrays.asList(data)));
+        }
         Object parsed = this.parseTrades(trades, market);
         for (var i = 0; Helpers.isLessThan(i, Helpers.getArrayLength(parsed)); i++)
         {
@@ -765,12 +1067,25 @@ public class TwofinanceCore extends TwofinanceApi
         }
         Object messageHash = Helpers.add("trades:", Helpers.GetValue(market, "id"));
         client.resolve(stored, messageHash);
+        if (Helpers.isTrue(Helpers.isGreaterThan(Helpers.getArrayLength(parsed), 0)))
+        {
+            Object trade = this.safeValue(parsed, Helpers.subtract(Helpers.getArrayLength(parsed), 1));
+            Object ticker = this.safeTicker(new java.util.HashMap<String, Object>() {{
+                put( "symbol", symbol );
+                put( "timestamp", Helpers.GetValue(trade, "timestamp") );
+                put( "datetime", Helpers.GetValue(trade, "datetime") );
+                put( "last", Helpers.GetValue(trade, "price") );
+                put( "close", Helpers.GetValue(trade, "price") );
+                put( "info", message );
+            }}, market);
+            Helpers.addElementToObject(this.tickers, symbol, ticker);
+            client.resolve(ticker, Helpers.add("ticker:", Helpers.GetValue(market, "id")));
+        }
     }
 
     public void handleTickerMessage(Object client, Object message)
     {
-        Object marketId = this.safeString2(message, "market", "symbol");
-        Object market = this.safeMarket(marketId);
+        Object market = this.marketFromMatchEngineMessage(message);
         Object data = this.marketDataPayload(message);
         Object ticker = this.parseTicker(data, market);
         Helpers.addElementToObject(this.tickers, Helpers.GetValue(market, "symbol"), ticker);
@@ -791,7 +1106,7 @@ public class TwofinanceCore extends TwofinanceApi
                 (this.loadMarkets()).join();
                 market = this.market(symbol);
             }
-            Object response = (this.fetchWithRetry("privateGetApiV1ExchangeOrdersOrderId", this.extend(new java.util.HashMap<String, Object>() {{
+            Object response = (this.fetchWithRetry("privateGetApiV2ExchangeOrdersOrderId", this.extend(new java.util.HashMap<String, Object>() {{
                 put( "order_id", id );
             }}, parameters))).join();
             return this.parseOrder(response, market);
@@ -824,7 +1139,7 @@ public class TwofinanceCore extends TwofinanceApi
             {
                 Helpers.addElementToObject(request, "limit", limit);
             }
-            Object response = (this.fetchWithRetry("privateGetApiV1ExchangeOrdersOpen", this.extend(request, parameters))).join();
+            Object response = (this.fetchWithRetry("privateGetApiV2ExchangeOrdersOpen", this.extend(request, parameters))).join();
             Object orders = this.safeList(response, "orders", response);
             return this.parseOrders(orders, market, since, limit);
         });
@@ -856,7 +1171,7 @@ public class TwofinanceCore extends TwofinanceApi
             {
                 Helpers.addElementToObject(request, "limit", limit);
             }
-            Object response = (this.fetchWithRetry("privateGetApiV1ExchangeOrdersClosed", this.extend(request, parameters))).join();
+            Object response = (this.fetchWithRetry("privateGetApiV2ExchangeOrdersClosed", this.extend(request, parameters))).join();
             Object orders = this.safeList(response, "orders", response);
             return this.parseOrders(orders, market, since, limit);
         });
@@ -888,7 +1203,7 @@ public class TwofinanceCore extends TwofinanceApi
             {
                 Helpers.addElementToObject(request, "limit", limit);
             }
-            Object response = (this.fetchWithRetry("privateGetApiV1ExchangeMyTrades", this.extend(request, parameters))).join();
+            Object response = (this.fetchWithRetry("privateGetApiV2ExchangeMyTrades", this.extend(request, parameters))).join();
             Object trades = this.safeList(response, "trades", response);
             return this.parseTrades(trades, market, since, limit);
         });
@@ -901,7 +1216,7 @@ public class TwofinanceCore extends TwofinanceApi
         return java.util.concurrent.CompletableFuture.supplyAsync(() -> {
 
             Object parameters = Helpers.getArg(optionalArgs, 0, new java.util.HashMap<String, Object>() {{}});
-            Object response = (this.fetchWithRetry("privateGetApiV1ExchangeAccountBalance", parameters)).join();
+            Object response = (this.fetchWithRetry("privateGetApiV2ExchangeAccountBalance", parameters)).join();
             Object balances = this.safeValue2(response, "balances", "assets", response);
             Object result = new java.util.HashMap<String, Object>() {{
                 put( "info", response );

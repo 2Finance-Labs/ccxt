@@ -2,7 +2,7 @@
 
 import { sha256 } from '@noble/hashes/sha2.js';
 import Exchange from './abstract/twofinance.js';
-import { AuthenticationError, BadSymbol, DuplicateOrderId, ExchangeError, ExchangeNotAvailable, InsufficientFunds, InvalidOrder, NetworkError, OrderNotFound, PermissionDenied, RateLimitExceeded, RequestTimeout } from './base/errors.js';
+import { ArgumentsRequired, AuthenticationError, BadSymbol, DuplicateOrderId, ExchangeError, ExchangeNotAvailable, InsufficientFunds, InvalidOrder, NetworkError, OrderNotFound, PermissionDenied, RateLimitExceeded, RequestTimeout } from './base/errors.js';
 import { DECIMAL_PLACES } from './base/functions/number.js';
 import { ArrayCache } from './base/ws/Cache.js';
 import type { Balances, Dict, Int, Market, MarketType, Num, OHLCV, Order, OrderBook, OrderSide, OrderType, Str, Ticker, Trade, int, NullableDict } from './base/types.js';
@@ -131,6 +131,9 @@ export default class twofinance extends Exchange {
                 'orderTransport': 'websocket',
                 'orderWsTimeout': 10000,
                 'accountId': undefined,
+                'walletId': undefined,
+                'engineId': undefined,
+                'symbolIds': {},
                 'tradesLimit': 1000,
             },
         });
@@ -138,6 +141,89 @@ export default class twofinance extends Exchange {
 
     encodeMarketId (marketId: string): string {
         return encodeURIComponent (marketId);
+    }
+
+    matchEngineSymbolId (market: Market, params = {}): Int {
+        let symbolId = this.safeInteger2 (params, 'symbolId', 'symbol_id');
+        if (symbolId === undefined) {
+            const info = this.safeDict (market, 'info', {});
+            symbolId = this.safeInteger2 (info, 'symbol_id', 'symbolId');
+        }
+        if (symbolId === undefined) {
+            const symbolIds = this.safeDict (this.options, 'symbolIds', {});
+            symbolId = this.safeInteger2 (symbolIds, market['id'], market['symbol']);
+        }
+        return symbolId;
+    }
+
+    matchEngineWalletId (params = {}): Int {
+        const configuredWalletId = this.safeInteger2 (this.options, 'walletId', 'accountId');
+        return this.safeIntegerN (params, [ 'walletId', 'wallet_id', 'accountId', 'account_id' ], configuredWalletId);
+    }
+
+    normalizeMatchEngineEvent (message: Dict): Dict {
+        const schema = this.safeString (message, 'schema');
+        const version = this.safeInteger (message, 'version', 3);
+        if (schema !== undefined && schema.indexOf ('matchengine.event.') === 0) {
+            const supported = (schema === 'matchengine.event.v2' && version === 2) || (schema === 'matchengine.event.v3' && version === 3);
+            if (!supported) {
+                throw new ExchangeError (this.id + ' unsupported Match Engine event schema/version: ' + schema + '/' + version);
+            }
+        }
+        const payload = this.safeDict (message, 'payload');
+        if (payload === undefined) {
+            return message;
+        }
+        const event = this.extend ({}, payload);
+        const envelopeKeys = [ 'schema', 'version', 'engine_id', 'sequence', 'event_id', 'event_type', 'symbol_id', 'market', 'timestamp_ns' ];
+        for (let i = 0; i < envelopeKeys.length; i++) {
+            const key = envelopeKeys[i];
+            if (!(key in event) && (key in message)) {
+                event[key] = message[key];
+            }
+        }
+        return event;
+    }
+
+    matchEngineTimestamp (message: Dict): Int {
+        const timestampMs = this.safeInteger (message, 'timestamp_ms');
+        if (timestampMs !== undefined) {
+            return timestampMs;
+        }
+        const timestampNs = this.safeNumber (message, 'timestamp_ns');
+        if (timestampNs !== undefined) {
+            return Math.floor (timestampNs / 1000000);
+        }
+        const timestamp = this.safeNumber (message, 'timestamp');
+        if (timestamp === undefined) {
+            return undefined;
+        }
+        if (timestamp > 1000000000000000) {
+            return Math.floor (timestamp / 1000000);
+        }
+        if (timestamp < 1000000000000) {
+            return Math.floor (timestamp * 1000);
+        }
+        return Math.floor (timestamp);
+    }
+
+    marketFromMatchEngineMessage (message: Dict): Market {
+        const event = this.normalizeMatchEngineEvent (message);
+        const marketId = this.safeString2 (event, 'market', 'symbol');
+        if (marketId !== undefined) {
+            return this.safeMarket (marketId);
+        }
+        const symbolId = this.safeInteger2 (event, 'symbol_id', 'symbolId');
+        if (symbolId !== undefined) {
+            const symbols = Object.keys (this.markets);
+            for (let i = 0; i < symbols.length; i++) {
+                const market = this.markets[symbols[i]];
+                if (this.matchEngineSymbolId (market) === symbolId) {
+                    return market;
+                }
+            }
+        }
+        throw new BadSymbol (this.id + ' could not resolve market from Match Engine message');
     }
 
     parseMarket (market: Dict): Market {
@@ -260,34 +346,69 @@ export default class twofinance extends Exchange {
     }
 
     parseTrade (trade: Dict, market: Market = undefined): Trade {
+        const rawTrade = trade;
+        trade = this.normalizeMatchEngineEvent (trade);
         const marketId = this.safeString2 (trade, 'market', 'symbol');
         market = this.safeMarket (marketId, market);
-        const timestamp = this.safeInteger2 (trade, 'timestamp_ms', 'timestamp');
+        const timestamp = this.matchEngineTimestamp (trade);
         const price = this.safeString (trade, 'price');
-        const amount = this.safeString2 (trade, 'amount', 'base_amount');
-        const cost = this.safeString2 (trade, 'cost', 'quote_amount');
-        const feeCost = this.safeString (trade, 'fee_amount');
+        const amount = this.safeStringN (trade, [ 'gross_base_amount', 'amount', 'base_amount', 'quantity' ]);
+        const cost = this.safeStringN (trade, [ 'gross_quote_amount', 'cost', 'quote_amount', 'quote_quantity', 'value' ]);
+        const side = this.safeStringLower (trade, 'side');
+        let feeCost = this.safeString (trade, 'fee_amount');
+        let feeCurrency = this.safeString (trade, 'fee_asset');
+        const feeAsset = this.safeValue (trade, 'fee_asset');
+        if (this.safeValue (trade, 'buyer_fee_asset') !== undefined || this.safeValue (trade, 'seller_fee_asset') !== undefined) {
+            if (side === 'buy') {
+                feeCost = this.safeString (trade, 'buyer_fee_amount');
+                feeCurrency = this.safeString (trade, 'buyer_fee_asset');
+            } else if (side === 'sell') {
+                feeCost = this.safeString (trade, 'seller_fee_amount');
+                feeCurrency = this.safeString (trade, 'seller_fee_asset');
+            }
+        } else if (feeAsset !== undefined && typeof feeAsset === 'object') {
+            if (side === 'buy') {
+                feeCost = this.safeString2 (trade, 'buyer_fee_amount', 'buyer_fee');
+                feeCurrency = this.safeString (trade, 'base_asset', market['base']);
+            } else if (side === 'sell') {
+                feeCost = this.safeString2 (trade, 'seller_fee_amount', 'seller_fee');
+                feeCurrency = this.safeString (trade, 'quote_asset', market['quote']);
+            }
+        }
         let fee = undefined;
-        if (feeCost !== undefined) {
+        if (feeCost !== undefined && feeCurrency !== undefined) {
             fee = {
                 'cost': feeCost,
-                'currency': this.safeString (trade, 'fee_asset'),
+                'currency': feeCurrency,
             };
+        }
+        let orderId = this.safeStringN (trade, [ 'order', 'order_id' ]);
+        if (orderId === undefined) {
+            orderId = (side === 'buy') ? this.safeString (trade, 'buyer_order_id') : this.safeString (trade, 'seller_order_id');
+        }
+        if (orderId === undefined) {
+            orderId = this.safeStringN (trade, [ 'taker_order_id', 'maker_order_id' ]);
+        }
+        let takerOrMaker = this.safeString2 (trade, 'takerOrMaker', 'liquidity');
+        const liquidity = this.safeDict (trade, 'liquidity');
+        if (liquidity !== undefined && side !== undefined) {
+            const liquiditySide = (side === 'buy') ? 'buyer' : 'seller';
+            takerOrMaker = this.safeStringLower (liquidity, liquiditySide);
         }
         return this.safeTrade ({
             'id': this.safeString2 (trade, 'id', 'trade_id'),
-            'order': this.safeString2 (trade, 'order', 'order_id'),
+            'order': orderId,
             'timestamp': timestamp,
             'datetime': this.iso8601 (timestamp),
             'symbol': market['symbol'],
-            'type': this.safeString (trade, 'type'),
-            'side': this.safeString (trade, 'side'),
-            'takerOrMaker': this.safeString2 (trade, 'takerOrMaker', 'liquidity'),
+            'type': this.safeStringLower (trade, 'order_type', this.safeStringLower (trade, 'type')),
+            'side': side,
+            'takerOrMaker': takerOrMaker,
             'price': price,
             'amount': amount,
             'cost': cost,
             'fee': fee,
-            'info': trade,
+            'info': rawTrade,
         }, market);
     }
 
@@ -327,10 +448,20 @@ export default class twofinance extends Exchange {
         if (url.indexOf ('ws://') === 0) {
             await this.loadHttpProxyAgent ();
         }
+        const symbolId = this.matchEngineSymbolId (market, params);
+        if (symbolId === undefined) {
+            throw new ArgumentsRequired (this.id + ' requires a Match Engine symbolId for ' + market['symbol'] + '; return symbol_id from fetchMarkets, set options.symbolIds, or pass params.symbolId');
+        }
+        params = this.omit (params, [ 'symbolId', 'symbol_id' ]);
+        const streamTypes: Dict = {
+            'orderbook': 'BOOK',
+            'trades': 'TRADE',
+            'ticker': 'TRADE',
+        };
+        const streamType = this.safeString (streamTypes, channel, channel.toUpperCase ());
         const message = this.extend ({
-            'op': 'subscribe',
-            'channel': channel,
-            'market': market['id'],
+            'method': 'subscribe',
+            'params': [ symbolId.toString () + '@' + streamType ],
         }, params);
         return await this.watch (url, messageHash, message, messageHash);
     }
@@ -381,6 +512,10 @@ export default class twofinance extends Exchange {
 
     parseOrderStatus (status: Str): Str {
         const statuses: Dict = {
+            '0': 'canceled',
+            '1': 'open',
+            '2': 'closed',
+            '3': 'open',
             'accepted': 'open',
             'open': 'open',
             'partially_filled': 'open',
@@ -395,9 +530,15 @@ export default class twofinance extends Exchange {
     }
 
     parseOrder (order: Dict, market: Market = undefined): Order {
+        const rawOrder = order;
+        order = this.normalizeMatchEngineEvent (order);
+        const orderSnapshot = this.safeDict (order, 'order_snapshot');
+        if (orderSnapshot !== undefined) {
+            order = this.extend (order, orderSnapshot);
+        }
         const marketId = this.safeString2 (order, 'market', 'symbol');
         market = this.safeMarket (marketId, market);
-        const timestamp = this.safeInteger2 (order, 'timestamp_ms', 'created_at_ms');
+        const timestamp = this.safeInteger2 (order, 'timestamp_ms', 'created_at_ms', this.matchEngineTimestamp (order));
         const feeCost = this.safeString (order, 'fee_amount');
         let fee = undefined;
         if (feeCost !== undefined) {
@@ -406,25 +547,40 @@ export default class twofinance extends Exchange {
                 'currency': this.safeString (order, 'fee_asset'),
             };
         }
+        let status = this.safeString2 (order, 'status', 'order_status');
+        if (status === undefined) {
+            const eventType = this.safeString (order, 'event_type');
+            const eventStatuses: Dict = {
+                'ORDER_ACCEPTED': 'open',
+                'ORDER_UPDATED': 'open',
+                'ORDER_MODIFIED': 'open',
+                'ORDER_REPLACED': 'open',
+                'ORDER_REDUCED': 'open',
+                'ORDER_EXECUTED': 'open',
+                'ORDER_CANCELED': 'canceled',
+                'ORDER_REJECTED': 'rejected',
+            };
+            status = this.safeString (eventStatuses, eventType);
+        }
         return this.safeOrder ({
-            'id': this.safeString2 (order, 'id', 'order_id'),
+            'id': this.safeStringN (order, [ 'id', 'order_id', 'client_order_id' ]),
             'clientOrderId': this.safeString (order, 'client_order_id'),
-            'info': order,
+            'info': rawOrder,
             'timestamp': timestamp,
             'datetime': this.iso8601 (timestamp),
             'lastTradeTimestamp': this.safeInteger (order, 'last_trade_timestamp_ms'),
-            'status': this.parseOrderStatus (this.safeString (order, 'status')),
+            'status': this.parseOrderStatus (status),
             'symbol': market['symbol'],
-            'type': this.safeString (order, 'type'),
+            'type': this.safeStringLower2 (order, 'type', 'order_type'),
             'timeInForce': this.safeString (order, 'time_in_force'),
             'postOnly': this.safeBool (order, 'post_only'),
-            'side': this.safeString (order, 'side'),
+            'side': this.safeStringLower (order, 'side'),
             'price': this.safeString (order, 'price'),
             'triggerPrice': undefined,
             'cost': this.safeString (order, 'cost'),
-            'amount': this.safeString (order, 'amount'),
-            'filled': this.safeString (order, 'filled'),
-            'remaining': this.safeString (order, 'remaining'),
+            'amount': this.safeString2 (order, 'amount', 'quantity'),
+            'filled': this.safeString2 (order, 'filled', 'executed_quantity'),
+            'remaining': this.safeString2 (order, 'remaining', 'leaves_quantity'),
             'fee': fee,
             'average': this.safeString (order, 'average'),
             'trades': undefined,
@@ -451,13 +607,48 @@ export default class twofinance extends Exchange {
         if (timeInForce !== undefined) {
             request['time_in_force'] = timeInForce;
         }
+        const transport = this.safeString (this.options, 'orderTransport', 'websocket');
+        if (transport === 'websocket') {
+            const walletId = this.matchEngineWalletId (params);
+            const symbolId = this.matchEngineSymbolId (market, params);
+            if (walletId === undefined || symbolId === undefined) {
+                throw new ArgumentsRequired (this.id + ' createOrder via Match Engine WebSocket requires walletId and symbolId');
+            }
+            const idempotencyKey = this.safeString2 (params, 'idempotencyKey', 'idempotency_key', clientOrderId);
+            const engineId = this.safeString2 (params, 'engineId', 'engine_id', this.safeString (this.options, 'engineId'));
+            params = this.omit (params, [ 'walletId', 'wallet_id', 'accountId', 'account_id', 'symbolId', 'symbol_id', 'engineId', 'engine_id', 'idempotencyKey', 'idempotency_key' ]);
+            const command: Dict = {
+                'schema': 'matchengine.order_command.v2',
+                'version': 2,
+                'message_type': 'ORDER',
+                'operation': 'ADD',
+                'client_order_id': clientOrderId,
+                'idempotency_key': idempotencyKey,
+                'wallet_id': walletId,
+                'symbol_id': symbolId,
+                'market': market['id'],
+                'side': side.toUpperCase (),
+                'order_type': type.toUpperCase (),
+                'quantity': this.amountToPrecision (symbol, amount),
+            };
+            if (engineId !== undefined) {
+                command['engine_id'] = engineId;
+            }
+            if (price !== undefined) {
+                command['price'] = this.priceToPrecision (symbol, price);
+            }
+            if (timeInForce !== undefined) {
+                command['time_in_force'] = timeInForce.toUpperCase ();
+            }
+            const wsResponse = await this.requestOrderWs ('order.create', this.extend (command, params));
+            return this.parseOrder (wsResponse, market);
+        }
         const defaultAccountId = this.safeString (this.options, 'accountId', this.apiKey);
         const accountId = this.safeString2 (params, 'accountId', 'account_id', defaultAccountId);
         params = this.omit (params, [ 'accountId', 'account_id' ]);
         request['account_id'] = accountId;
-        const transport = this.safeString (this.options, 'orderTransport', 'websocket');
-        const response = (transport === 'websocket') ? await this.requestOrderWs ('order.create', this.extend (request, params)) : await this.privatePostApiV2ExchangeOrders (this.extend (request, params));
-        return this.parseOrder (response, market);
+        const restResponse = await this.privatePostApiV2ExchangeOrders (this.extend (request, params));
+        return this.parseOrder (restResponse, market);
     }
 
     async cancelOrder (id: string, symbol: Str = undefined, params = {}): Promise<Order> {
@@ -466,16 +657,34 @@ export default class twofinance extends Exchange {
             await this.loadMarkets ();
             market = this.market (symbol);
         }
-        const defaultAccountId = this.safeString (this.options, 'accountId', this.apiKey);
-        const accountId = this.safeString2 (params, 'accountId', 'account_id', defaultAccountId);
-        params = this.omit (params, [ 'accountId', 'account_id' ]);
-        const request: Dict = { 'order_id': id, 'account_id': accountId };
-        if (market !== undefined) {
-            request['market'] = market['id'];
-        }
         const transport = this.safeString (this.options, 'orderTransport', 'websocket');
-        const response = (transport === 'websocket') ? await this.requestOrderWs ('order.cancel', this.extend (request, params)) : await this.privateDeleteApiV2ExchangeOrdersOrderId (this.extend ({ 'order_id': id }, params));
-        return this.parseOrder (response, market);
+        if (transport === 'websocket') {
+            const walletId = this.matchEngineWalletId (params);
+            if (walletId === undefined) {
+                throw new ArgumentsRequired (this.id + ' cancelOrder via Match Engine WebSocket requires walletId');
+            }
+            const command: Dict = {
+                'schema': 'matchengine.order_command.v2',
+                'version': 2,
+                'message_type': 'ORDER',
+                'operation': 'DELETE',
+                'client_order_id': this.safeString2 (params, 'clientOrderId', 'client_order_id'),
+                'wallet_id': walletId,
+                'order_id': id,
+            };
+            if (market !== undefined) {
+                const symbolId = this.matchEngineSymbolId (market, params);
+                if (symbolId !== undefined) {
+                    command['symbol_id'] = symbolId;
+                }
+                command['market'] = market['id'];
+            }
+            params = this.omit (params, [ 'walletId', 'wallet_id', 'accountId', 'account_id', 'symbolId', 'symbol_id', 'clientOrderId', 'client_order_id' ]);
+            const wsResponse = await this.requestOrderWs ('order.cancel', this.extend (command, params));
+            return this.parseOrder (wsResponse, market);
+        }
+        const restResponse = await this.privateDeleteApiV2ExchangeOrdersOrderId (this.extend ({ 'order_id': id }, params));
+        return this.parseOrder (restResponse, market);
     }
 
     async requestOrderWs (op: string, params = {}) {
@@ -522,24 +731,28 @@ export default class twofinance extends Exchange {
             try {
                 this.throwExactlyMatchedException (this.exceptions['exact'], code, feedback);
             } catch (e) {
-                client.close ();
                 client.reject (e, requestId);
                 return;
             }
             const error = new ExchangeError (feedback);
-            client.close ();
             client.reject (error, requestId);
             return;
         }
-        client.close ();
         client.resolve (data, requestId);
     }
 
     handleMarketDataMessage (client, message) {
         const rawChannel = this.safeString2 (message, 'channel', 'topic');
-        const channel = this.normalizeMarketDataChannel (rawChannel);
+        let channel = this.normalizeMarketDataChannel (rawChannel);
+        const event = this.normalizeMatchEngineEvent (message);
+        const eventType = this.safeStringUpper (event, 'event_type');
+        const legacyType = this.safeInteger (message, 'type');
         if (channel === undefined) {
-            return;
+            if (eventType === 'TRADE' || eventType === 'TRADE_EXECUTED' || eventType === 'ORDER_TRADE' || legacyType === 8) {
+                channel = 'trades';
+            } else if (eventType === 'BOOK_UPDATED' || eventType === 'ORDER_BOOK_SNAPSHOT' || eventType === 'BOOK_SNAPSHOT' || eventType === 'ORDER_BOOK_DIFF' || eventType === 'BOOK_DIFF' || eventType === 'LEVEL_UPDATED' || legacyType === 5 || legacyType === 6) {
+                channel = 'orderbook';
+            }
         }
         if (channel === 'orderbook') {
             this.handleOrderBookMessage (client, message);
@@ -570,13 +783,29 @@ export default class twofinance extends Exchange {
         return this.safeValue2 (message, 'data', 'payload', message);
     }
 
+    normalizeMatchEngineLevels (levels): any[] {
+        const result = [];
+        for (let i = 0; i < levels.length; i++) {
+            const level = levels[i];
+            if (Array.isArray (level)) {
+                result.push (level);
+            } else {
+                result.push ([ this.safeValue (level, 'price'), this.safeValue2 (level, 'quantity', 'amount') ]);
+            }
+        }
+        return result;
+    }
+
     handleOrderBookMessage (client, message) {
-        const marketId = this.safeString2 (message, 'market', 'symbol');
-        const market = this.safeMarket (marketId);
+        const market = this.marketFromMatchEngineMessage (message);
         const symbol = market['symbol'];
-        const data = this.marketDataPayload (message);
-        const timestamp = this.safeInteger2 (data, 'timestamp_ms', 'timestamp', this.safeInteger2 (message, 'timestamp_ms', 'timestamp'));
-        const snapshot = this.parseOrderBook (data, symbol, timestamp);
+        const data = this.normalizeMatchEngineEvent (this.marketDataPayload (message));
+        const timestamp = this.matchEngineTimestamp (this.extend ({}, message, data));
+        const normalized = this.extend ({}, data, {
+            'bids': this.normalizeMatchEngineLevels (this.safeList (data, 'bids', [])),
+            'asks': this.normalizeMatchEngineLevels (this.safeList (data, 'asks', [])),
+        });
+        const snapshot = this.parseOrderBook (normalized, symbol, timestamp);
         let orderbook = undefined;
         if (!(symbol in this.orderbooks)) {
             orderbook = this.orderBook ();
@@ -591,8 +820,7 @@ export default class twofinance extends Exchange {
     }
 
     handleTradesMessage (client, message) {
-        const marketId = this.safeString2 (message, 'market', 'symbol');
-        const market = this.safeMarket (marketId);
+        const market = this.marketFromMatchEngineMessage (message);
         const symbol = market['symbol'];
         let stored = this.safeValue (this.trades, symbol);
         if (stored === undefined) {
@@ -601,18 +829,38 @@ export default class twofinance extends Exchange {
             this.trades[symbol] = stored;
         }
         const data = this.marketDataPayload (message);
-        const trades = Array.isArray (data) ? data : this.safeList2 (data, 'trades', 'items', [ data ]);
+        const isEvent = this.safeValue (message, 'event_type') !== undefined || this.safeValue (message, 'schema') !== undefined || this.safeInteger (message, 'type') === 8;
+        let trades = undefined;
+        if (isEvent) {
+            trades = [ message ];
+        } else if (Array.isArray (data)) {
+            trades = data;
+        } else {
+            trades = this.safeList2 (data, 'trades', 'items', [ data ]);
+        }
         const parsed = this.parseTrades (trades, market);
         for (let i = 0; i < parsed.length; i++) {
             stored.append (parsed[i]);
         }
         const messageHash = 'trades:' + market['id'];
         client.resolve (stored, messageHash);
+        if (parsed.length > 0) {
+            const trade = this.safeValue (parsed, parsed.length - 1);
+            const ticker = this.safeTicker ({
+                'symbol': symbol,
+                'timestamp': trade['timestamp'],
+                'datetime': trade['datetime'],
+                'last': trade['price'],
+                'close': trade['price'],
+                'info': message,
+            }, market);
+            this.tickers[symbol] = ticker;
+            client.resolve (ticker, 'ticker:' + market['id']);
+        }
     }
 
     handleTickerMessage (client, message) {
-        const marketId = this.safeString2 (message, 'market', 'symbol');
-        const market = this.safeMarket (marketId);
+        const market = this.marketFromMatchEngineMessage (message);
         const data = this.marketDataPayload (message);
         const ticker = this.parseTicker (data, market);
         this.tickers[market['symbol']] = ticker;

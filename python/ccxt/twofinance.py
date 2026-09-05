@@ -6,11 +6,13 @@
 from ccxt.base.exchange import Exchange
 from ccxt.abstract.twofinance import ImplicitAPI
 import hashlib
+import math
 from ccxt.base.types import Any, Balances, Int, Market, Num, Order, OrderBook, OrderSide, OrderType, Str, Ticker, Trade
 from typing import List
 from ccxt.base.errors import ExchangeError
 from ccxt.base.errors import AuthenticationError
 from ccxt.base.errors import PermissionDenied
+from ccxt.base.errors import ArgumentsRequired
 from ccxt.base.errors import BadSymbol
 from ccxt.base.errors import InsufficientFunds
 from ccxt.base.errors import InvalidOrder
@@ -31,7 +33,7 @@ class twofinance(Exchange, ImplicitAPI):
             'name': '2Finance',
             'countries': [],
             'rateLimit': 100,
-            'version': 'v1',
+            'version': 'v2',
             'precisionMode': DECIMAL_PLACES,
             'has': {
                 'CORS': True,
@@ -86,33 +88,33 @@ class twofinance(Exchange, ImplicitAPI):
             'api': {
                 'public': {
                     'get': {
-                        'api/v1/exchange/markets': 1,
-                        'api/v1/exchange/markets/{market}': 1,
-                        'api/v1/exchange/markets/{market}/ticker': 1,
-                        'api/v1/exchange/markets/{market}/orderbook': 1,
-                        'api/v1/exchange/markets/{market}/trades': 1,
-                        'api/v1/exchange/markets/{market}/ohlcv': 1,
-                        'api/v1/exchange/time': 1,
-                        'api/v1/exchange/status': 1,
-                        'api/v1/exchange/audit/batches/{batch_id}': 1,
-                        'api/v1/exchange/audit/events/{event_id}': 1,
-                        'api/v1/exchange/audit/sequences/{engine_id}/{sequence}': 1,
-                        'api/v1/exchange/recovery/{engine_id}': 1,
+                        'api/v2/exchange/markets': 1,
+                        'api/v2/exchange/markets/{market}': 1,
+                        'api/v2/exchange/markets/{market}/ticker': 1,
+                        'api/v2/exchange/markets/{market}/orderbook': 1,
+                        'api/v2/exchange/markets/{market}/trades': 1,
+                        'api/v2/exchange/markets/{market}/ohlcv': 1,
+                        'api/v2/exchange/time': 1,
+                        'api/v2/exchange/status': 1,
+                        'api/v2/exchange/audit/batches/{batch_id}': 1,
+                        'api/v2/exchange/audit/events/{event_id}': 1,
+                        'api/v2/exchange/audit/sequences/{engine_id}/{sequence}': 1,
+                        'api/v2/exchange/recovery/{engine_id}': 1,
                     },
                 },
                 'private': {
                     'get': {
-                        'api/v1/exchange/account/balance': 1,
-                        'api/v1/exchange/orders/{order_id}': 1,
-                        'api/v1/exchange/orders/open': 1,
-                        'api/v1/exchange/orders/closed': 1,
-                        'api/v1/exchange/my/trades': 1,
+                        'api/v2/exchange/account/balance': 1,
+                        'api/v2/exchange/orders/{order_id}': 1,
+                        'api/v2/exchange/orders/open': 1,
+                        'api/v2/exchange/orders/closed': 1,
+                        'api/v2/exchange/my/trades': 1,
                     },
                     'post': {
-                        'api/v1/exchange/orders': 1,
+                        'api/v2/exchange/orders': 1,
                     },
                     'delete': {
-                        'api/v1/exchange/orders/{order_id}': 1,
+                        'api/v2/exchange/orders/{order_id}': 1,
                     },
                 },
             },
@@ -142,12 +144,77 @@ class twofinance(Exchange, ImplicitAPI):
                 'orderTransport': 'websocket',
                 'orderWsTimeout': 10000,
                 'accountId': None,
+                'walletId': None,
+                'engineId': None,
+                'symbolIds': {},
                 'tradesLimit': 1000,
             },
         })
 
     def encode_market_id(self, marketId: str) -> str:
         return encodeURIComponent(marketId)
+
+    def match_engine_symbol_id(self, market: Market, params={}) -> Int:
+        symbolId = self.safe_integer_2(params, 'symbolId', 'symbol_id')
+        if symbolId is None:
+            info = self.safe_dict(market, 'info', {})
+            symbolId = self.safe_integer_2(info, 'symbol_id', 'symbolId')
+        if symbolId is None:
+            symbolIds = self.safe_dict(self.options, 'symbolIds', {})
+            symbolId = self.safe_integer_2(symbolIds, market['id'], market['symbol'])
+        return symbolId
+
+    def match_engine_wallet_id(self, params={}) -> Int:
+        configuredWalletId = self.safe_integer_2(self.options, 'walletId', 'accountId')
+        return self.safe_integer_n(params, ['walletId', 'wallet_id', 'accountId', 'account_id'], configuredWalletId)
+
+    def normalize_match_engine_event(self, message: dict) -> dict:
+        schema = self.safe_string(message, 'schema')
+        version = self.safe_integer(message, 'version', 3)
+        if schema is not None and schema.find('matchengine.event.') == 0:
+            supported = (schema == 'matchengine.event.v2' and version == 2) or (schema == 'matchengine.event.v3' and version == 3)
+            if not supported:
+                raise ExchangeError(self.id + ' unsupported Match Engine event schema/version: ' + schema + '/' + version)
+        payload = self.safe_dict(message, 'payload')
+        if payload is None:
+            return message
+        event = self.extend({}, payload)
+        envelopeKeys = ['schema', 'version', 'engine_id', 'sequence', 'event_id', 'event_type', 'symbol_id', 'market', 'timestamp_ns']
+        for i in range(0, len(envelopeKeys)):
+            key = envelopeKeys[i]
+            if not (key in event) and (key in message):
+                event[key] = message[key]
+        return event
+
+    def match_engine_timestamp(self, message: dict) -> Int:
+        timestampMs = self.safe_integer(message, 'timestamp_ms')
+        if timestampMs is not None:
+            return timestampMs
+        timestampNs = self.safe_number(message, 'timestamp_ns')
+        if timestampNs is not None:
+            return int(math.floor(timestampNs / 1000000))
+        timestamp = self.safe_number(message, 'timestamp')
+        if timestamp is None:
+            return None
+        if timestamp > 1000000000000000:
+            return int(math.floor(timestamp / 1000000))
+        if timestamp < 1000000000000:
+            return int(math.floor(timestamp * 1000))
+        return int(math.floor(timestamp))
+
+    def market_from_match_engine_message(self, message: dict) -> Market:
+        event = self.normalize_match_engine_event(message)
+        marketId = self.safe_string_2(event, 'market', 'symbol')
+        if marketId is not None:
+            return self.safe_market(marketId)
+        symbolId = self.safe_integer_2(event, 'symbol_id', 'symbolId')
+        if symbolId is not None:
+            symbols = list(self.markets.keys())
+            for i in range(0, len(symbols)):
+                market = self.markets[symbols[i]]
+                if self.match_engine_symbol_id(market) == symbolId:
+                    return market
+        raise BadSymbol(self.id + ' could not resolve market from Match Engine message')
 
     def parse_market(self, market: dict) -> Market:
         id = self.safe_string_2(market, 'id', 'market')
@@ -156,6 +223,7 @@ class twofinance(Exchange, ImplicitAPI):
         base = self.safe_string(market, 'base', self.safe_string(parts, 0))
         quote = self.safe_string(market, 'quote', self.safe_string(parts, 1))
         type = self.safe_string(market, 'type', 'spot')
+        precision = self.safe_dict(market, 'precision', {})
         return {
             'id': id,
             'symbol': symbol,
@@ -182,19 +250,22 @@ class twofinance(Exchange, ImplicitAPI):
             'expiryDatetime': None,
             'strike': None,
             'optionType': None,
-            'precision': self.safe_value(market, 'precision', {}),
+            'precision': {
+                'amount': self.safe_integer(precision, 'amount'),
+                'price': self.safe_integer(precision, 'price'),
+            },
             'limits': self.safe_value(market, 'limits', {}),
             'created': None,
             'info': market,
         }
 
     def fetch_markets(self, params={}) -> List[Market]:
-        response = self.fetch_with_retry('publicGetApiV1ExchangeMarkets', params)
+        response = self.fetch_with_retry('publicGetApiV2ExchangeMarkets', params)
         markets = self.safe_list(response, 'markets', response)
         return self.parse_markets(markets)
 
     def fetch_time(self, params={}) -> Int:
-        response = self.fetch_with_retry('publicGetApiV1ExchangeTime', params)
+        response = self.fetch_with_retry('publicGetApiV2ExchangeTime', params)
         return self.safe_integer_2(response, 'timestamp_ms', 'server_time')
 
     def parse_ticker(self, ticker: dict, market: Market = None) -> Ticker:
@@ -228,7 +299,7 @@ class twofinance(Exchange, ImplicitAPI):
     def fetch_ticker(self, symbol: str, params={}) -> Ticker:
         self.load_markets()
         market = self.market(symbol)
-        response = self.fetch_with_retry('publicGetApiV1ExchangeMarketsMarketTicker', self.extend({'market': self.encode_market_id(market['id'])}, params))
+        response = self.fetch_with_retry('publicGetApiV2ExchangeMarketsMarketTicker', self.extend({'market': self.encode_market_id(market['id'])}, params))
         return self.parse_ticker(response, market)
 
     def watch_ticker(self, symbol: str, params={}) -> Ticker:
@@ -244,7 +315,7 @@ class twofinance(Exchange, ImplicitAPI):
         request = {'market': self.encode_market_id(market['id'])}
         if limit is not None:
             request['limit'] = limit
-        response = self.fetch_with_retry('publicGetApiV1ExchangeMarketsMarketOrderbook', self.extend(request, params))
+        response = self.fetch_with_retry('publicGetApiV2ExchangeMarketsMarketOrderbook', self.extend(request, params))
         timestamp = self.safe_integer_2(response, 'timestamp_ms', 'timestamp')
         return self.parse_order_book(response, market['symbol'], timestamp, 'bids', 'asks', 'price', 'amount')
 
@@ -256,33 +327,62 @@ class twofinance(Exchange, ImplicitAPI):
         return orderbook.limit()
 
     def parse_trade(self, trade: dict, market: Market = None) -> Trade:
+        rawTrade = trade
+        trade = self.normalize_match_engine_event(trade)
         marketId = self.safe_string_2(trade, 'market', 'symbol')
         market = self.safe_market(marketId, market)
-        timestamp = self.safe_integer_2(trade, 'timestamp_ms', 'timestamp')
+        timestamp = self.match_engine_timestamp(trade)
         price = self.safe_string(trade, 'price')
-        amount = self.safe_string_2(trade, 'amount', 'base_amount')
-        cost = self.safe_string_2(trade, 'cost', 'quote_amount')
+        amount = self.safe_string_n(trade, ['gross_base_amount', 'amount', 'base_amount', 'quantity'])
+        cost = self.safe_string_n(trade, ['gross_quote_amount', 'cost', 'quote_amount', 'quote_quantity', 'value'])
+        side = self.safe_string_lower(trade, 'side')
         feeCost = self.safe_string(trade, 'fee_amount')
+        feeCurrency = self.safe_string(trade, 'fee_asset')
+        feeAsset = self.safe_value(trade, 'fee_asset')
+        if self.safe_value(trade, 'buyer_fee_asset') is not None or self.safe_value(trade, 'seller_fee_asset') is not None:
+            if side == 'buy':
+                feeCost = self.safe_string(trade, 'buyer_fee_amount')
+                feeCurrency = self.safe_string(trade, 'buyer_fee_asset')
+            elif side == 'sell':
+                feeCost = self.safe_string(trade, 'seller_fee_amount')
+                feeCurrency = self.safe_string(trade, 'seller_fee_asset')
+        elif feeAsset is not None and isinstance(feeAsset, dict):
+            if side == 'buy':
+                feeCost = self.safe_string_2(trade, 'buyer_fee_amount', 'buyer_fee')
+                feeCurrency = self.safe_string(trade, 'base_asset', market['base'])
+            elif side == 'sell':
+                feeCost = self.safe_string_2(trade, 'seller_fee_amount', 'seller_fee')
+                feeCurrency = self.safe_string(trade, 'quote_asset', market['quote'])
         fee = None
-        if feeCost is not None:
+        if feeCost is not None and feeCurrency is not None:
             fee = {
                 'cost': feeCost,
-                'currency': self.safe_string(trade, 'fee_asset'),
+                'currency': feeCurrency,
             }
+        orderId = self.safe_string_n(trade, ['order', 'order_id'])
+        if orderId is None:
+            orderId = self.safe_string(trade, 'buyer_order_id') if (side == 'buy') else self.safe_string(trade, 'seller_order_id')
+        if orderId is None:
+            orderId = self.safe_string_n(trade, ['taker_order_id', 'maker_order_id'])
+        takerOrMaker = self.safe_string_2(trade, 'takerOrMaker', 'liquidity')
+        liquidity = self.safe_dict(trade, 'liquidity')
+        if liquidity is not None and side is not None:
+            liquiditySide = 'buyer' if (side == 'buy') else 'seller'
+            takerOrMaker = self.safe_string_lower(liquidity, liquiditySide)
         return self.safe_trade({
             'id': self.safe_string_2(trade, 'id', 'trade_id'),
-            'order': self.safe_string_2(trade, 'order', 'order_id'),
+            'order': orderId,
             'timestamp': timestamp,
             'datetime': self.iso8601(timestamp),
             'symbol': market['symbol'],
-            'type': self.safe_string(trade, 'type'),
-            'side': self.safe_string(trade, 'side'),
-            'takerOrMaker': self.safe_string_2(trade, 'takerOrMaker', 'liquidity'),
+            'type': self.safe_string_lower(trade, 'order_type', self.safe_string_lower(trade, 'type')),
+            'side': side,
+            'takerOrMaker': takerOrMaker,
             'price': price,
             'amount': amount,
             'cost': cost,
             'fee': fee,
-            'info': trade,
+            'info': rawTrade,
         }, market)
 
     def fetch_trades(self, symbol: str, since: Int = None, limit: Int = None, params={}) -> List[Trade]:
@@ -293,7 +393,7 @@ class twofinance(Exchange, ImplicitAPI):
             request['since'] = since
         if limit is not None:
             request['limit'] = limit
-        response = self.fetch_with_retry('publicGetApiV1ExchangeMarketsMarketTrades', self.extend(request, params))
+        response = self.fetch_with_retry('publicGetApiV2ExchangeMarketsMarketTrades', self.extend(request, params))
         trades = self.safe_list(response, 'trades', response)
         return self.parse_trades(trades, market, since, limit)
 
@@ -314,10 +414,19 @@ class twofinance(Exchange, ImplicitAPI):
             raise ExchangeNotAvailable(self.id + ' public WebSocket URL is not configured')
         if url.find('ws://') == 0:
             self.load_http_proxy_agent()
+        symbolId = self.match_engine_symbol_id(market, params)
+        if symbolId is None:
+            raise ArgumentsRequired(self.id + ' requires a Match Engine symbolId for ' + market['symbol'] + '; return symbol_id from fetchMarkets, set options.symbolIds, or pass params.symbolId')
+        params = self.omit(params, ['symbolId', 'symbol_id'])
+        streamTypes = {
+            'orderbook': 'BOOK',
+            'trades': 'TRADE',
+            'ticker': 'TRADE',
+        }
+        streamType = self.safe_string(streamTypes, channel, channel.upper())
         message = self.extend({
-            'op': 'subscribe',
-            'channel': channel,
-            'market': market['id'],
+            'method': 'subscribe',
+            'params': [str(symbolId) + '@' + streamType],
         }, params)
         return self.watch(url, messageHash, message, messageHash)
 
@@ -355,12 +464,16 @@ class twofinance(Exchange, ImplicitAPI):
         params = self.omit(params, 'until')
         if until is not None:
             request['until'] = until
-        response = self.fetch_with_retry('publicGetApiV1ExchangeMarketsMarketOhlcv', self.extend(request, params))
+        response = self.fetch_with_retry('publicGetApiV2ExchangeMarketsMarketOhlcv', self.extend(request, params))
         candles = self.safe_list_2(response, 'ohlcv', 'candles', response)
         return self.parse_ohlcvs(candles, market, timeframe, since, limit)
 
     def parse_order_status(self, status: Str) -> Str:
         statuses = {
+            '0': 'canceled',
+            '1': 'open',
+            '2': 'closed',
+            '3': 'open',
             'accepted': 'open',
             'open': 'open',
             'partially_filled': 'open',
@@ -374,9 +487,14 @@ class twofinance(Exchange, ImplicitAPI):
         return self.safe_string(statuses, status, status)
 
     def parse_order(self, order: dict, market: Market = None) -> Order:
+        rawOrder = order
+        order = self.normalize_match_engine_event(order)
+        orderSnapshot = self.safe_dict(order, 'order_snapshot')
+        if orderSnapshot is not None:
+            order = self.extend(order, orderSnapshot)
         marketId = self.safe_string_2(order, 'market', 'symbol')
         market = self.safe_market(marketId, market)
-        timestamp = self.safe_integer_2(order, 'timestamp_ms', 'created_at_ms')
+        timestamp = self.safe_integer_2(order, 'timestamp_ms', 'created_at_ms', self.match_engine_timestamp(order))
         feeCost = self.safe_string(order, 'fee_amount')
         fee = None
         if feeCost is not None:
@@ -384,25 +502,39 @@ class twofinance(Exchange, ImplicitAPI):
                 'cost': feeCost,
                 'currency': self.safe_string(order, 'fee_asset'),
             }
+        status = self.safe_string_2(order, 'status', 'order_status')
+        if status is None:
+            eventType = self.safe_string(order, 'event_type')
+            eventStatuses = {
+                'ORDER_ACCEPTED': 'open',
+                'ORDER_UPDATED': 'open',
+                'ORDER_MODIFIED': 'open',
+                'ORDER_REPLACED': 'open',
+                'ORDER_REDUCED': 'open',
+                'ORDER_EXECUTED': 'open',
+                'ORDER_CANCELED': 'canceled',
+                'ORDER_REJECTED': 'rejected',
+            }
+            status = self.safe_string(eventStatuses, eventType)
         return self.safe_order({
-            'id': self.safe_string_2(order, 'id', 'order_id'),
+            'id': self.safe_string_n(order, ['id', 'order_id', 'client_order_id']),
             'clientOrderId': self.safe_string(order, 'client_order_id'),
-            'info': order,
+            'info': rawOrder,
             'timestamp': timestamp,
             'datetime': self.iso8601(timestamp),
             'lastTradeTimestamp': self.safe_integer(order, 'last_trade_timestamp_ms'),
-            'status': self.parse_order_status(self.safe_string(order, 'status')),
+            'status': self.parse_order_status(status),
             'symbol': market['symbol'],
-            'type': self.safe_string(order, 'type'),
+            'type': self.safe_string_lower_2(order, 'type', 'order_type'),
             'timeInForce': self.safe_string(order, 'time_in_force'),
             'postOnly': self.safe_bool(order, 'post_only'),
-            'side': self.safe_string(order, 'side'),
+            'side': self.safe_string_lower(order, 'side'),
             'price': self.safe_string(order, 'price'),
             'triggerPrice': None,
             'cost': self.safe_string(order, 'cost'),
-            'amount': self.safe_string(order, 'amount'),
-            'filled': self.safe_string(order, 'filled'),
-            'remaining': self.safe_string(order, 'remaining'),
+            'amount': self.safe_string_2(order, 'amount', 'quantity'),
+            'filled': self.safe_string_2(order, 'filled', 'executed_quantity'),
+            'remaining': self.safe_string_2(order, 'remaining', 'leaves_quantity'),
             'fee': fee,
             'average': self.safe_string(order, 'average'),
             'trades': None,
@@ -426,28 +558,73 @@ class twofinance(Exchange, ImplicitAPI):
         params = self.omit(params, ['timeInForce', 'time_in_force'])
         if timeInForce is not None:
             request['time_in_force'] = timeInForce
+        transport = self.safe_string(self.options, 'orderTransport', 'websocket')
+        if transport == 'websocket':
+            walletId = self.match_engine_wallet_id(params)
+            symbolId = self.match_engine_symbol_id(market, params)
+            if walletId is None or symbolId is None:
+                raise ArgumentsRequired(self.id + ' createOrder via Match Engine WebSocket requires walletId and symbolId')
+            idempotencyKey = self.safe_string_2(params, 'idempotencyKey', 'idempotency_key', clientOrderId)
+            engineId = self.safe_string_2(params, 'engineId', 'engine_id', self.safe_string(self.options, 'engineId'))
+            params = self.omit(params, ['walletId', 'wallet_id', 'accountId', 'account_id', 'symbolId', 'symbol_id', 'engineId', 'engine_id', 'idempotencyKey', 'idempotency_key'])
+            command = {
+                'schema': 'matchengine.order_command.v2',
+                'version': 2,
+                'message_type': 'ORDER',
+                'operation': 'ADD',
+                'client_order_id': clientOrderId,
+                'idempotency_key': idempotencyKey,
+                'wallet_id': walletId,
+                'symbol_id': symbolId,
+                'market': market['id'],
+                'side': side.upper(),
+                'order_type': type.upper(),
+                'quantity': self.amount_to_precision(symbol, amount),
+            }
+            if engineId is not None:
+                command['engine_id'] = engineId
+            if price is not None:
+                command['price'] = self.price_to_precision(symbol, price)
+            if timeInForce is not None:
+                command['time_in_force'] = timeInForce.upper()
+            wsResponse = self.request_order_ws('order.create', self.extend(command, params))
+            return self.parse_order(wsResponse, market)
         defaultAccountId = self.safe_string(self.options, 'accountId', self.apiKey)
         accountId = self.safe_string_2(params, 'accountId', 'account_id', defaultAccountId)
         params = self.omit(params, ['accountId', 'account_id'])
         request['account_id'] = accountId
-        transport = self.safe_string(self.options, 'orderTransport', 'websocket')
-        response = self.request_order_ws('order.create', self.extend(request, params)) if (transport == 'websocket') else self.privatePostApiV1ExchangeOrders(self.extend(request, params))
-        return self.parse_order(response, market)
+        restResponse = self.privatePostApiV2ExchangeOrders(self.extend(request, params))
+        return self.parse_order(restResponse, market)
 
     def cancel_order(self, id: str, symbol: Str = None, params={}) -> Order:
         market = None
         if symbol is not None:
             self.load_markets()
             market = self.market(symbol)
-        defaultAccountId = self.safe_string(self.options, 'accountId', self.apiKey)
-        accountId = self.safe_string_2(params, 'accountId', 'account_id', defaultAccountId)
-        params = self.omit(params, ['accountId', 'account_id'])
-        request = {'order_id': id, 'account_id': accountId}
-        if market is not None:
-            request['market'] = market['id']
         transport = self.safe_string(self.options, 'orderTransport', 'websocket')
-        response = self.request_order_ws('order.cancel', self.extend(request, params)) if (transport == 'websocket') else self.privateDeleteApiV1ExchangeOrdersOrderId(self.extend({'order_id': id}, params))
-        return self.parse_order(response, market)
+        if transport == 'websocket':
+            walletId = self.match_engine_wallet_id(params)
+            if walletId is None:
+                raise ArgumentsRequired(self.id + ' cancelOrder via Match Engine WebSocket requires walletId')
+            command = {
+                'schema': 'matchengine.order_command.v2',
+                'version': 2,
+                'message_type': 'ORDER',
+                'operation': 'DELETE',
+                'client_order_id': self.safe_string_2(params, 'clientOrderId', 'client_order_id'),
+                'wallet_id': walletId,
+                'order_id': id,
+            }
+            if market is not None:
+                symbolId = self.match_engine_symbol_id(market, params)
+                if symbolId is not None:
+                    command['symbol_id'] = symbolId
+                command['market'] = market['id']
+            params = self.omit(params, ['walletId', 'wallet_id', 'accountId', 'account_id', 'symbolId', 'symbol_id', 'clientOrderId', 'client_order_id'])
+            wsResponse = self.request_order_ws('order.cancel', self.extend(command, params))
+            return self.parse_order(wsResponse, market)
+        restResponse = self.privateDeleteApiV2ExchangeOrdersOrderId(self.extend({'order_id': id}, params))
+        return self.parse_order(restResponse, market)
 
     def request_order_ws(self, op: str, params={}):
         self.check_required_credentials()
@@ -488,21 +665,24 @@ class twofinance(Exchange, ImplicitAPI):
             try:
                 self.throw_exactly_matched_exception(self.exceptions['exact'], code, feedback)
             except Exception as e:
-                client.close()
                 client.reject(e, requestId)
                 return
             error = ExchangeError(feedback)
-            client.close()
             client.reject(error, requestId)
             return
-        client.close()
         client.resolve(data, requestId)
 
     def handle_market_data_message(self, client, message):
         rawChannel = self.safe_string_2(message, 'channel', 'topic')
         channel = self.normalize_market_data_channel(rawChannel)
+        event = self.normalize_match_engine_event(message)
+        eventType = self.safe_string_upper(event, 'event_type')
+        legacyType = self.safe_integer(message, 'type')
         if channel is None:
-            return
+            if eventType == 'TRADE' or eventType == 'TRADE_EXECUTED' or eventType == 'ORDER_TRADE' or legacyType == 8:
+                channel = 'trades'
+            elif eventType == 'BOOK_UPDATED' or eventType == 'ORDER_BOOK_SNAPSHOT' or eventType == 'BOOK_SNAPSHOT' or eventType == 'ORDER_BOOK_DIFF' or eventType == 'BOOK_DIFF' or eventType == 'LEVEL_UPDATED' or legacyType == 5 or legacyType == 6:
+                channel = 'orderbook'
         if channel == 'orderbook':
             self.handle_order_book_message(client, message)
         elif channel == 'trades':
@@ -524,13 +704,26 @@ class twofinance(Exchange, ImplicitAPI):
     def market_data_payload(self, message):
         return self.safe_value_2(message, 'data', 'payload', message)
 
+    def normalize_match_engine_levels(self, levels) -> List[Any]:
+        result = []
+        for i in range(0, len(levels)):
+            level = levels[i]
+            if isinstance(level, list):
+                result.append(level)
+            else:
+                result.append([self.safe_value(level, 'price'), self.safe_value_2(level, 'quantity', 'amount')])
+        return result
+
     def handle_order_book_message(self, client, message):
-        marketId = self.safe_string_2(message, 'market', 'symbol')
-        market = self.safe_market(marketId)
+        market = self.market_from_match_engine_message(message)
         symbol = market['symbol']
-        data = self.market_data_payload(message)
-        timestamp = self.safe_integer_2(data, 'timestamp_ms', 'timestamp', self.safe_integer_2(message, 'timestamp_ms', 'timestamp'))
-        snapshot = self.parse_order_book(data, symbol, timestamp)
+        data = self.normalize_match_engine_event(self.market_data_payload(message))
+        timestamp = self.match_engine_timestamp(self.extend({}, message, data))
+        normalized = self.extend({}, data, {
+            'bids': self.normalize_match_engine_levels(self.safe_list(data, 'bids', [])),
+            'asks': self.normalize_match_engine_levels(self.safe_list(data, 'asks', [])),
+        })
+        snapshot = self.parse_order_book(normalized, symbol, timestamp)
         orderbook = None
         if not (symbol in self.orderbooks):
             orderbook = self.order_book()
@@ -543,8 +736,7 @@ class twofinance(Exchange, ImplicitAPI):
         client.resolve(orderbook, messageHash)
 
     def handle_trades_message(self, client, message):
-        marketId = self.safe_string_2(message, 'market', 'symbol')
-        market = self.safe_market(marketId)
+        market = self.market_from_match_engine_message(message)
         symbol = market['symbol']
         stored = self.safe_value(self.trades, symbol)
         if stored is None:
@@ -552,16 +744,34 @@ class twofinance(Exchange, ImplicitAPI):
             stored = ArrayCache(limit)
             self.trades[symbol] = stored
         data = self.market_data_payload(message)
-        trades = data if isinstance(data, list) else self.safe_list_2(data, 'trades', 'items', [data])
+        isEvent = self.safe_value(message, 'event_type') is not None or self.safe_value(message, 'schema') is not None or self.safe_integer(message, 'type') == 8
+        trades = None
+        if isEvent:
+            trades = [message]
+        elif isinstance(data, list):
+            trades = data
+        else:
+            trades = self.safe_list_2(data, 'trades', 'items', [data])
         parsed = self.parse_trades(trades, market)
         for i in range(0, len(parsed)):
             stored.append(parsed[i])
         messageHash = 'trades:' + market['id']
         client.resolve(stored, messageHash)
+        if len(parsed) > 0:
+            trade = self.safe_value(parsed, len(parsed) - 1)
+            ticker = self.safe_ticker({
+                'symbol': symbol,
+                'timestamp': trade['timestamp'],
+                'datetime': trade['datetime'],
+                'last': trade['price'],
+                'close': trade['price'],
+                'info': message,
+            }, market)
+            self.tickers[symbol] = ticker
+            client.resolve(ticker, 'ticker:' + market['id'])
 
     def handle_ticker_message(self, client, message):
-        marketId = self.safe_string_2(message, 'market', 'symbol')
-        market = self.safe_market(marketId)
+        market = self.market_from_match_engine_message(message)
         data = self.market_data_payload(message)
         ticker = self.parse_ticker(data, market)
         self.tickers[market['symbol']] = ticker
@@ -573,7 +783,7 @@ class twofinance(Exchange, ImplicitAPI):
         if symbol is not None:
             self.load_markets()
             market = self.market(symbol)
-        response = self.fetch_with_retry('privateGetApiV1ExchangeOrdersOrderId', self.extend({'order_id': id}, params))
+        response = self.fetch_with_retry('privateGetApiV2ExchangeOrdersOrderId', self.extend({'order_id': id}, params))
         return self.parse_order(response, market)
 
     def fetch_open_orders(self, symbol: Str = None, since: Int = None, limit: Int = None, params={}) -> List[Order]:
@@ -587,7 +797,7 @@ class twofinance(Exchange, ImplicitAPI):
             request['since'] = since
         if limit is not None:
             request['limit'] = limit
-        response = self.fetch_with_retry('privateGetApiV1ExchangeOrdersOpen', self.extend(request, params))
+        response = self.fetch_with_retry('privateGetApiV2ExchangeOrdersOpen', self.extend(request, params))
         orders = self.safe_list(response, 'orders', response)
         return self.parse_orders(orders, market, since, limit)
 
@@ -602,7 +812,7 @@ class twofinance(Exchange, ImplicitAPI):
             request['since'] = since
         if limit is not None:
             request['limit'] = limit
-        response = self.fetch_with_retry('privateGetApiV1ExchangeOrdersClosed', self.extend(request, params))
+        response = self.fetch_with_retry('privateGetApiV2ExchangeOrdersClosed', self.extend(request, params))
         orders = self.safe_list(response, 'orders', response)
         return self.parse_orders(orders, market, since, limit)
 
@@ -617,12 +827,12 @@ class twofinance(Exchange, ImplicitAPI):
             request['since'] = since
         if limit is not None:
             request['limit'] = limit
-        response = self.fetch_with_retry('privateGetApiV1ExchangeMyTrades', self.extend(request, params))
+        response = self.fetch_with_retry('privateGetApiV2ExchangeMyTrades', self.extend(request, params))
         trades = self.safe_list(response, 'trades', response)
         return self.parse_trades(trades, market, since, limit)
 
     def fetch_balance(self, params={}) -> Balances:
-        response = self.fetch_with_retry('privateGetApiV1ExchangeAccountBalance', params)
+        response = self.fetch_with_retry('privateGetApiV2ExchangeAccountBalance', params)
         balances = self.safe_value_2(response, 'balances', 'assets', response)
         result = {'info': response}
         keys = list(balances.keys())

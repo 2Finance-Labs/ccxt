@@ -16,6 +16,7 @@ const market = {
     quote: 'USDT',
     base_id: 'BTC',
     quote_id: 'USDT',
+    symbol_id: 1,
     active: true,
     precision: { amount: 8, price: 2 },
     limits: {
@@ -81,15 +82,15 @@ const server = http.createServer (async (request, response) => {
     const pathname = decodeURIComponent (requestUrl.pathname);
     const body = await readBody (request);
 
-    if (request.method === 'GET' && pathname === '/api/v1/exchange/markets') {
+    if (request.method === 'GET' && pathname === '/api/v2/exchange/markets') {
         json (response, 200, { markets: [ market ] });
         return;
     }
-    if (request.method === 'GET' && pathname === '/api/v1/exchange/time') {
+    if (request.method === 'GET' && pathname === '/api/v2/exchange/time') {
         json (response, 200, { timestamp_ms: timestamp });
         return;
     }
-    if (request.method === 'GET' && pathname === '/api/v1/exchange/markets/BTC/USDT/trades') {
+    if (request.method === 'GET' && pathname === '/api/v2/exchange/markets/BTC/USDT/trades') {
         if (requestUrl.searchParams.get ('transient') === '1') {
             transientTradeAttempts++;
             if (transientTradeAttempts === 1) {
@@ -105,11 +106,11 @@ const server = http.createServer (async (request, response) => {
         json (response, 200, { trades: [ { id: 'trade-1', market: 'BTC/USDT', timestamp_ms: timestamp, side: 'buy', price: '50000.00', amount: '0.1', cost: '5000.00' } ] });
         return;
     }
-    if (request.method === 'GET' && pathname === '/api/v1/exchange/markets/BTC/USDT/ohlcv') {
+    if (request.method === 'GET' && pathname === '/api/v2/exchange/markets/BTC/USDT/ohlcv') {
         json (response, 200, { ohlcv: [ [ timestamp, '49900.00', '50100.00', '49800.00', '50000.00', '1.5' ] ] });
         return;
     }
-    if (request.method === 'POST' && pathname === '/api/v1/exchange/orders') {
+    if (request.method === 'POST' && pathname === '/api/v2/exchange/orders') {
         assertAuth (request, body);
         const payload = JSON.parse (body);
         if (payload.client_order_id === 'rate-limit-client') {
@@ -123,7 +124,7 @@ const server = http.createServer (async (request, response) => {
         json (response, 200, order);
         return;
     }
-    if (request.method === 'GET' && pathname === '/api/v1/exchange/account/balance') {
+    if (request.method === 'GET' && pathname === '/api/v2/exchange/account/balance') {
         assertAuth (request, body);
         json (response, 200, { balances: { BTC: { free: '1.0', used: '0.1', total: '1.1' }, USDT: { free: '1000', used: '5000', total: '6000' } } });
         return;
@@ -142,34 +143,53 @@ assert.ok (wsAddress && typeof wsAddress === 'object');
 wsServer.on ('connection', (socket) => {
     socket.on ('message', (raw) => {
         const message = JSON.parse (raw.toString ());
-        if (message.op === 'subscribe') {
-            if (message.channel === 'orderbook') {
+        if (message.method === 'subscribe') {
+            assert.equal (message.params.length, 1);
+            if (message.params[0] === '1@BOOK') {
                 socket.send (JSON.stringify ({
-                    channel: 'orderbook',
-                    market: message.market,
-                    data: {
-                        timestamp_ms: timestamp,
-                        bids: [ [ '50000.00', '0.10' ] ],
-                        asks: [ [ '50100.00', '0.20' ] ],
+                    schema: 'matchengine.event.v3',
+                    version: 3,
+                    engine_id: 'spot-btc-usdt',
+                    sequence: 10,
+                    event_id: 'spot-btc-usdt:10',
+                    event_type: 'BOOK_UPDATED',
+                    symbol_id: 1,
+                    market: 'BTC/USDT',
+                    timestamp_ns: timestamp * 1000000,
+                    payload: {
+                        bids: [ { price: '50000.00', quantity: '0.10' } ],
+                        asks: [ { price: '50100.00', quantity: '0.20' } ],
                     },
                 }));
                 return;
             }
-            if (message.channel === 'trades') {
+            if (message.params[0] === '1@TRADE') {
                 socket.send (JSON.stringify ({
-                    channel: 'trades',
-                    market: message.market,
-                    data: [
-                        { id: 'ws-trade-1', market: message.market, timestamp_ms: timestamp, side: 'buy', price: '50000.00', amount: '0.1', cost: '5000.00' },
-                    ],
-                }));
-                return;
-            }
-            if (message.channel === 'ticker') {
-                socket.send (JSON.stringify ({
-                    channel: 'ticker',
-                    market: message.market,
-                    data: { market: message.market, timestamp_ms: timestamp, bid: '49990.00', ask: '50010.00', last: '50000.00', base_volume: '1.5', quote_volume: '75000.00' },
+                    schema: 'matchengine.event.v3',
+                    version: 3,
+                    engine_id: 'spot-btc-usdt',
+                    sequence: 11,
+                    event_id: 'spot-btc-usdt:11',
+                    event_type: 'TRADE_EXECUTED',
+                    symbol_id: 1,
+                    market: 'BTC/USDT',
+                    timestamp_ns: timestamp * 1000000,
+                    payload: {
+                        trade_id: 'ws-trade-1',
+                        buyer_order_id: 'order-1',
+                        seller_order_id: 'order-2',
+                        maker_order_id: 'order-2',
+                        taker_order_id: 'order-1',
+                        side: 'BUY',
+                        liquidity: { buyer: 'TAKER', seller: 'MAKER' },
+                        price: '50000.00',
+                        gross_base_amount: '0.10',
+                        gross_quote_amount: '5000.00',
+                        buyer_fee_asset: 'BTC',
+                        buyer_fee_amount: '0.001',
+                        seller_fee_asset: 'USDT',
+                        seller_fee_amount: '5.00',
+                    },
                 }));
                 return;
             }
@@ -180,11 +200,50 @@ wsServer.on ('connection', (socket) => {
                 socket.send (JSON.stringify ({ op: message.op, request_id: message.request_id, ok: false, code: 'rate_limit', message: 'rate limit exceeded' }));
                 return;
             }
+            assert.equal (message.params.schema, 'matchengine.order_command.v2');
+            assert.equal (message.params.version, 2);
+            assert.equal (message.params.message_type, 'ORDER');
+            assert.equal (message.params.operation, 'ADD');
             assert.equal (message.params.client_order_id, 'client-1');
+            assert.equal (message.params.idempotency_key, 'client-1');
+            assert.equal (message.params.wallet_id, 1);
+            assert.equal (message.params.symbol_id, 1);
             assert.equal (message.params.market, 'BTC/USDT');
-            assert.equal (message.params.amount, '0.1');
+            assert.equal (message.params.side, 'BUY');
+            assert.equal (message.params.order_type, 'LIMIT');
+            assert.equal (message.params.quantity, '0.1');
             assert.equal (message.params.price, '50000');
-            socket.send (JSON.stringify ({ op: message.op, request_id: message.request_id, ok: true, order }));
+            socket.send (JSON.stringify ({
+                schema: 'matchengine.order_response.v2',
+                version: 2,
+                message_type: 'ACK',
+                status: 'accepted-to-queue',
+                op: message.op,
+                request_id: message.request_id,
+                ok: true,
+                order: { ...message.params, order_id: 'order-1', status: 'accepted' },
+            }));
+            return;
+        }
+        if (message.op === 'order.cancel') {
+            assert.equal (message.params.schema, 'matchengine.order_command.v2');
+            assert.equal (message.params.version, 2);
+            assert.equal (message.params.message_type, 'ORDER');
+            assert.equal (message.params.operation, 'DELETE');
+            assert.equal (message.params.client_order_id, 'client-1');
+            assert.equal (message.params.wallet_id, 1);
+            assert.equal (message.params.symbol_id, 1);
+            assert.equal (message.params.order_id, 'order-1');
+            socket.send (JSON.stringify ({
+                schema: 'matchengine.order_response.v2',
+                version: 2,
+                message_type: 'ACK',
+                status: 'accepted-to-queue',
+                op: message.op,
+                request_id: message.request_id,
+                ok: true,
+                order: { ...message.params, status: 'canceled' },
+            }));
             return;
         }
         socket.send (JSON.stringify ({ op: message.op, request_id: message.request_id, ok: false, code: 'invalid_request', message: 'unsupported op' }));
@@ -208,7 +267,7 @@ try {
             },
         },
         options: {
-            accountId: 'acct-1',
+            walletId: 1,
         },
     });
     exchange.fetchImplementation = fetch;
@@ -240,14 +299,59 @@ try {
     const watchedTrades = await exchange.watchTrades ('BTC/USDT');
     assert.equal (watchedTrades[0].id, 'ws-trade-1');
     assert.equal (watchedTrades[0].price, 50000);
+    assert.equal (watchedTrades[0].amount, 0.1);
+    assert.equal (watchedTrades[0].cost, 5000);
+    assert.equal (watchedTrades[0].order, 'order-1');
+    assert.equal (watchedTrades[0].takerOrMaker, 'taker');
+    assert.equal (watchedTrades[0].fee?.currency, 'BTC');
+    assert.equal (watchedTrades[0].fee?.cost, 0.001);
 
     const watchedTicker = await exchange.watchTicker ('BTC/USDT');
     assert.equal (watchedTicker.symbol, 'BTC/USDT');
     assert.equal (watchedTicker.last, 50000);
 
+    const historicalV2Sell = exchange.parseTrade ({
+        schema: 'matchengine.event.v2',
+        version: 2,
+        event_id: 'spot-btc-usdt:9',
+        event_type: 'TRADE_EXECUTED',
+        market: 'BTC/USDT',
+        timestamp_ns: timestamp * 1000000,
+        payload: {
+            trade_id: 'historical-v2-trade',
+            buyer_order_id: 'order-1',
+            seller_order_id: 'order-2',
+            side: 'SELL',
+            price: '50000.00',
+            gross_base_amount: '0.10',
+            gross_quote_amount: '5000.00',
+            base_asset: 'BTC',
+            quote_asset: 'USDT',
+            fee_asset: { buyer_asset_id: 1, seller_asset_id: 2 },
+            buyer_fee_amount: '0.001',
+            seller_fee_amount: '5.00',
+        },
+    }, markets[0]);
+    assert.equal (historicalV2Sell.order, 'order-2');
+    assert.equal (historicalV2Sell.amount, 0.1);
+    assert.equal (historicalV2Sell.cost, 5000);
+    assert.equal (historicalV2Sell.fee?.currency, 'USDT');
+    assert.equal (historicalV2Sell.fee?.cost, 5);
+
+    assert.throws (() => exchange?.parseTrade ({
+        schema: 'matchengine.event.v3',
+        version: 2,
+        event_type: 'TRADE_EXECUTED',
+        payload: {},
+    }, markets[0]), /unsupported Match Engine event schema\/version/);
+
     const created = await exchange.createOrder ('BTC/USDT', 'limit', 'buy', 0.1, 50000, { clientOrderId: 'client-1' });
     assert.equal (created.id, 'order-1');
     assert.equal (created.clientOrderId, 'client-1');
+
+    const canceled = await exchange.cancelOrder ('order-1', 'BTC/USDT', { clientOrderId: 'client-1' });
+    assert.equal (canceled.id, 'order-1');
+    assert.equal (canceled.status, 'canceled');
 
     const balance = await exchange.fetchBalance ();
     assert.equal (balance.BTC.free, 1);

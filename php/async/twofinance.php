@@ -8,6 +8,8 @@ namespace ccxt\async;
 use Exception; // a common import
 use ccxt\async\abstract\twofinance as Exchange;
 use ccxt\ExchangeError;
+use ccxt\ArgumentsRequired;
+use ccxt\BadSymbol;
 use ccxt\NetworkError;
 use ccxt\ExchangeNotAvailable;
 use ccxt\RequestTimeout;
@@ -21,7 +23,7 @@ class twofinance extends Exchange {
             'name' => '2Finance',
             'countries' => array(),
             'rateLimit' => 100,
-            'version' => 'v1',
+            'version' => 'v2',
             'precisionMode' => DECIMAL_PLACES,
             'has' => array(
                 'CORS' => true,
@@ -76,33 +78,33 @@ class twofinance extends Exchange {
             'api' => array(
                 'public' => array(
                     'get' => array(
-                        'api/v1/exchange/markets' => 1,
-                        'api/v1/exchange/markets/{market}' => 1,
-                        'api/v1/exchange/markets/{market}/ticker' => 1,
-                        'api/v1/exchange/markets/{market}/orderbook' => 1,
-                        'api/v1/exchange/markets/{market}/trades' => 1,
-                        'api/v1/exchange/markets/{market}/ohlcv' => 1,
-                        'api/v1/exchange/time' => 1,
-                        'api/v1/exchange/status' => 1,
-                        'api/v1/exchange/audit/batches/{batch_id}' => 1,
-                        'api/v1/exchange/audit/events/{event_id}' => 1,
-                        'api/v1/exchange/audit/sequences/{engine_id}/{sequence}' => 1,
-                        'api/v1/exchange/recovery/{engine_id}' => 1,
+                        'api/v2/exchange/markets' => 1,
+                        'api/v2/exchange/markets/{market}' => 1,
+                        'api/v2/exchange/markets/{market}/ticker' => 1,
+                        'api/v2/exchange/markets/{market}/orderbook' => 1,
+                        'api/v2/exchange/markets/{market}/trades' => 1,
+                        'api/v2/exchange/markets/{market}/ohlcv' => 1,
+                        'api/v2/exchange/time' => 1,
+                        'api/v2/exchange/status' => 1,
+                        'api/v2/exchange/audit/batches/{batch_id}' => 1,
+                        'api/v2/exchange/audit/events/{event_id}' => 1,
+                        'api/v2/exchange/audit/sequences/{engine_id}/{sequence}' => 1,
+                        'api/v2/exchange/recovery/{engine_id}' => 1,
                     ),
                 ),
                 'private' => array(
                     'get' => array(
-                        'api/v1/exchange/account/balance' => 1,
-                        'api/v1/exchange/orders/{order_id}' => 1,
-                        'api/v1/exchange/orders/open' => 1,
-                        'api/v1/exchange/orders/closed' => 1,
-                        'api/v1/exchange/my/trades' => 1,
+                        'api/v2/exchange/account/balance' => 1,
+                        'api/v2/exchange/orders/{order_id}' => 1,
+                        'api/v2/exchange/orders/open' => 1,
+                        'api/v2/exchange/orders/closed' => 1,
+                        'api/v2/exchange/my/trades' => 1,
                     ),
                     'post' => array(
-                        'api/v1/exchange/orders' => 1,
+                        'api/v2/exchange/orders' => 1,
                     ),
                     'delete' => array(
-                        'api/v1/exchange/orders/{order_id}' => 1,
+                        'api/v2/exchange/orders/{order_id}' => 1,
                     ),
                 ),
             ),
@@ -132,6 +134,9 @@ class twofinance extends Exchange {
                 'orderTransport' => 'websocket',
                 'orderWsTimeout' => 10000,
                 'accountId' => null,
+                'walletId' => null,
+                'engineId' => null,
+                'symbolIds' => array(),
                 'tradesLimit' => 1000,
             ),
         ));
@@ -141,6 +146,89 @@ class twofinance extends Exchange {
         return encodeURIComponent ($marketId);
     }
 
+    public function match_engine_symbol_id(array $market, $params = array()): ?int {
+        $symbolId = $this->safe_integer_2($params, 'symbolId', 'symbol_id');
+        if ($symbolId === null) {
+            $info = $this->safe_dict($market, 'info', array());
+            $symbolId = $this->safe_integer_2($info, 'symbol_id', 'symbolId');
+        }
+        if ($symbolId === null) {
+            $symbolIds = $this->safe_dict($this->options, 'symbolIds', array());
+            $symbolId = $this->safe_integer_2($symbolIds, $market['id'], $market['symbol']);
+        }
+        return $symbolId;
+    }
+
+    public function match_engine_wallet_id($params = array()): ?int {
+        $configuredWalletId = $this->safe_integer_2($this->options, 'walletId', 'accountId');
+        return $this->safe_integer_n($params, array( 'walletId', 'wallet_id', 'accountId', 'account_id' ), $configuredWalletId);
+    }
+
+    public function normalize_match_engine_event(array $message): array {
+        $schema = $this->safe_string($message, 'schema');
+        $version = $this->safe_integer($message, 'version', 3);
+        if ($schema !== null && mb_strpos($schema, 'matchengine.event.') === 0) {
+            $supported = ($schema === 'matchengine.event.v2' && $version === 2) || ($schema === 'matchengine.event.v3' && $version === 3);
+            if (!$supported) {
+                throw new ExchangeError($this->id . ' unsupported Match Engine $event schema/version => ' . $schema . '/' . $version);
+            }
+        }
+        $payload = $this->safe_dict($message, 'payload');
+        if ($payload === null) {
+            return $message;
+        }
+        $event = $this->extend(array(), $payload);
+        $envelopeKeys = array( 'schema', 'version', 'engine_id', 'sequence', 'event_id', 'event_type', 'symbol_id', 'market', 'timestamp_ns' );
+        for ($i = 0; $i < count($envelopeKeys); $i++) {
+            $key = $envelopeKeys[$i];
+            if (!(is_array($event) && array_key_exists($key, $event)) && (is_array($message) && array_key_exists($key, $message))) {
+                $event[$key] = $message[$key];
+            }
+        }
+        return $event;
+    }
+
+    public function match_engine_timestamp(array $message): ?int {
+        $timestampMs = $this->safe_integer($message, 'timestamp_ms');
+        if ($timestampMs !== null) {
+            return $timestampMs;
+        }
+        $timestampNs = $this->safe_number($message, 'timestamp_ns');
+        if ($timestampNs !== null) {
+            return (int) floor($timestampNs / 1000000);
+        }
+        $timestamp = $this->safe_number($message, 'timestamp');
+        if ($timestamp === null) {
+            return null;
+        }
+        if ($timestamp > 1000000000000000) {
+            return (int) floor($timestamp / 1000000);
+        }
+        if ($timestamp < 1000000000000) {
+            return (int) floor($timestamp * 1000);
+        }
+        return (int) floor($timestamp);
+    }
+
+    public function market_from_match_engine_message(array $message): array {
+        $event = $this->normalize_match_engine_event($message);
+        $marketId = $this->safe_string_2($event, 'market', 'symbol');
+        if ($marketId !== null) {
+            return $this->safe_market($marketId);
+        }
+        $symbolId = $this->safe_integer_2($event, 'symbol_id', 'symbolId');
+        if ($symbolId !== null) {
+            $symbols = is_array($this->markets) ? array_keys($this->markets) : array();
+            for ($i = 0; $i < count($symbols); $i++) {
+                $market = $this->markets[$symbols[$i]];
+                if ($this->match_engine_symbol_id($market) === $symbolId) {
+                    return $market;
+                }
+            }
+        }
+        throw new BadSymbol($this->id . ' could not resolve $market from Match Engine message');
+    }
+
     public function parse_market(array $market): array {
         $id = $this->safe_string_2($market, 'id', 'market');
         $symbol = $this->safe_string($market, 'symbol', $id);
@@ -148,6 +236,7 @@ class twofinance extends Exchange {
         $base = $this->safe_string($market, 'base', $this->safe_string($parts, 0));
         $quote = $this->safe_string($market, 'quote', $this->safe_string($parts, 1));
         $type = $this->safe_string($market, 'type', 'spot');
+        $precision = $this->safe_dict($market, 'precision', array());
         return array(
             'id' => $id,
             'symbol' => $symbol,
@@ -174,7 +263,10 @@ class twofinance extends Exchange {
             'expiryDatetime' => null,
             'strike' => null,
             'optionType' => null,
-            'precision' => $this->safe_value($market, 'precision', array()),
+            'precision' => array(
+                'amount' => $this->safe_integer($precision, 'amount'),
+                'price' => $this->safe_integer($precision, 'price'),
+            ),
             'limits' => $this->safe_value($market, 'limits', array()),
             'created' => null,
             'info' => $market,
@@ -183,7 +275,7 @@ class twofinance extends Exchange {
 
     public function fetch_markets($params = array()): PromiseInterface {
         return Async\async(function () use ($params) {
-            $response = Async\await($this->fetch_with_retry('publicGetApiV1ExchangeMarkets', $params));
+            $response = Async\await($this->fetch_with_retry('publicGetApiV2ExchangeMarkets', $params));
             $markets = $this->safe_list($response, 'markets', $response);
             return $this->parse_markets($markets);
         })();
@@ -191,7 +283,7 @@ class twofinance extends Exchange {
 
     public function fetch_time($params = array()): PromiseInterface {
         return Async\async(function () use ($params) {
-            $response = Async\await($this->fetch_with_retry('publicGetApiV1ExchangeTime', $params));
+            $response = Async\await($this->fetch_with_retry('publicGetApiV2ExchangeTime', $params));
             return $this->safe_integer_2($response, 'timestamp_ms', 'server_time');
         })();
     }
@@ -229,7 +321,7 @@ class twofinance extends Exchange {
         return Async\async(function () use ($symbol, $params) {
             Async\await($this->load_markets());
             $market = $this->market($symbol);
-            $response = Async\await($this->fetch_with_retry('publicGetApiV1ExchangeMarketsMarketTicker', $this->extend(array( 'market' => $this->encode_market_id($market['id']) ), $params)));
+            $response = Async\await($this->fetch_with_retry('publicGetApiV2ExchangeMarketsMarketTicker', $this->extend(array( 'market' => $this->encode_market_id($market['id']) ), $params)));
             return $this->parse_ticker($response, $market);
         })();
     }
@@ -252,7 +344,7 @@ class twofinance extends Exchange {
             if ($limit !== null) {
                 $request['limit'] = $limit;
             }
-            $response = Async\await($this->fetch_with_retry('publicGetApiV1ExchangeMarketsMarketOrderbook', $this->extend($request, $params)));
+            $response = Async\await($this->fetch_with_retry('publicGetApiV2ExchangeMarketsMarketOrderbook', $this->extend($request, $params)));
             $timestamp = $this->safe_integer_2($response, 'timestamp_ms', 'timestamp');
             return $this->parse_order_book($response, $market['symbol'], $timestamp, 'bids', 'asks', 'price', 'amount');
         })();
@@ -269,34 +361,69 @@ class twofinance extends Exchange {
     }
 
     public function parse_trade(array $trade, ?array $market = null): array {
+        $rawTrade = $trade;
+        $trade = $this->normalize_match_engine_event($trade);
         $marketId = $this->safe_string_2($trade, 'market', 'symbol');
         $market = $this->safe_market($marketId, $market);
-        $timestamp = $this->safe_integer_2($trade, 'timestamp_ms', 'timestamp');
+        $timestamp = $this->match_engine_timestamp($trade);
         $price = $this->safe_string($trade, 'price');
-        $amount = $this->safe_string_2($trade, 'amount', 'base_amount');
-        $cost = $this->safe_string_2($trade, 'cost', 'quote_amount');
+        $amount = $this->safe_string_n($trade, array( 'gross_base_amount', 'amount', 'base_amount', 'quantity' ));
+        $cost = $this->safe_string_n($trade, array( 'gross_quote_amount', 'cost', 'quote_amount', 'quote_quantity', 'value' ));
+        $side = $this->safe_string_lower($trade, 'side');
         $feeCost = $this->safe_string($trade, 'fee_amount');
+        $feeCurrency = $this->safe_string($trade, 'fee_asset');
+        $feeAsset = $this->safe_value($trade, 'fee_asset');
+        if ($this->safe_value($trade, 'buyer_fee_asset') !== null || $this->safe_value($trade, 'seller_fee_asset') !== null) {
+            if ($side === 'buy') {
+                $feeCost = $this->safe_string($trade, 'buyer_fee_amount');
+                $feeCurrency = $this->safe_string($trade, 'buyer_fee_asset');
+            } elseif ($side === 'sell') {
+                $feeCost = $this->safe_string($trade, 'seller_fee_amount');
+                $feeCurrency = $this->safe_string($trade, 'seller_fee_asset');
+            }
+        } elseif ($feeAsset !== null && gettype($feeAsset) === 'array') {
+            if ($side === 'buy') {
+                $feeCost = $this->safe_string_2($trade, 'buyer_fee_amount', 'buyer_fee');
+                $feeCurrency = $this->safe_string($trade, 'base_asset', $market['base']);
+            } elseif ($side === 'sell') {
+                $feeCost = $this->safe_string_2($trade, 'seller_fee_amount', 'seller_fee');
+                $feeCurrency = $this->safe_string($trade, 'quote_asset', $market['quote']);
+            }
+        }
         $fee = null;
-        if ($feeCost !== null) {
+        if ($feeCost !== null && $feeCurrency !== null) {
             $fee = array(
                 'cost' => $feeCost,
-                'currency' => $this->safe_string($trade, 'fee_asset'),
+                'currency' => $feeCurrency,
             );
+        }
+        $orderId = $this->safe_string_n($trade, array( 'order', 'order_id' ));
+        if ($orderId === null) {
+            $orderId = ($side === 'buy') ? $this->safe_string($trade, 'buyer_order_id') : $this->safe_string($trade, 'seller_order_id');
+        }
+        if ($orderId === null) {
+            $orderId = $this->safe_string_n($trade, array( 'taker_order_id', 'maker_order_id' ));
+        }
+        $takerOrMaker = $this->safe_string_2($trade, 'takerOrMaker', 'liquidity');
+        $liquidity = $this->safe_dict($trade, 'liquidity');
+        if ($liquidity !== null && $side !== null) {
+            $liquiditySide = ($side === 'buy') ? 'buyer' : 'seller';
+            $takerOrMaker = $this->safe_string_lower($liquidity, $liquiditySide);
         }
         return $this->safe_trade(array(
             'id' => $this->safe_string_2($trade, 'id', 'trade_id'),
-            'order' => $this->safe_string_2($trade, 'order', 'order_id'),
+            'order' => $orderId,
             'timestamp' => $timestamp,
             'datetime' => $this->iso8601($timestamp),
             'symbol' => $market['symbol'],
-            'type' => $this->safe_string($trade, 'type'),
-            'side' => $this->safe_string($trade, 'side'),
-            'takerOrMaker' => $this->safe_string_2($trade, 'takerOrMaker', 'liquidity'),
+            'type' => $this->safe_string_lower($trade, 'order_type', $this->safe_string_lower($trade, 'type')),
+            'side' => $side,
+            'takerOrMaker' => $takerOrMaker,
             'price' => $price,
             'amount' => $amount,
             'cost' => $cost,
             'fee' => $fee,
-            'info' => $trade,
+            'info' => $rawTrade,
         ), $market);
     }
 
@@ -311,7 +438,7 @@ class twofinance extends Exchange {
             if ($limit !== null) {
                 $request['limit'] = $limit;
             }
-            $response = Async\await($this->fetch_with_retry('publicGetApiV1ExchangeMarketsMarketTrades', $this->extend($request, $params)));
+            $response = Async\await($this->fetch_with_retry('publicGetApiV2ExchangeMarketsMarketTrades', $this->extend($request, $params)));
             $trades = $this->safe_list($response, 'trades', $response);
             return $this->parse_trades($trades, $market, $since, $limit);
         })();
@@ -341,10 +468,20 @@ class twofinance extends Exchange {
             if (mb_strpos($url, 'ws://') === 0) {
                 Async\await($this->load_http_proxy_agent());
             }
+            $symbolId = $this->match_engine_symbol_id($market, $params);
+            if ($symbolId === null) {
+                throw new ArgumentsRequired($this->id . ' requires a Match Engine $symbolId for ' . $market['symbol'] . '; return symbol_id from fetchMarkets, set options.symbolIds, or pass $params->symbolId');
+            }
+            $params = $this->omit($params, array( 'symbolId', 'symbol_id' ));
+            $streamTypes = array(
+                'orderbook' => 'BOOK',
+                'trades' => 'TRADE',
+                'ticker' => 'TRADE',
+            );
+            $streamType = $this->safe_string($streamTypes, $channel, strtoupper($channel));
             $message = $this->extend(array(
-                'op' => 'subscribe',
-                'channel' => $channel,
-                'market' => $market['id'],
+                'method' => 'subscribe',
+                'params' => array( (string) $symbolId . '@' . $streamType ),
             ), $params);
             return Async\await($this->watch($url, $messageHash, $message, $messageHash));
         })();
@@ -390,7 +527,7 @@ class twofinance extends Exchange {
             if ($until !== null) {
                 $request['until'] = $until;
             }
-            $response = Async\await($this->fetch_with_retry('publicGetApiV1ExchangeMarketsMarketOhlcv', $this->extend($request, $params)));
+            $response = Async\await($this->fetch_with_retry('publicGetApiV2ExchangeMarketsMarketOhlcv', $this->extend($request, $params)));
             $candles = $this->safe_list_2($response, 'ohlcv', 'candles', $response);
             return $this->parse_ohlcvs($candles, $market, $timeframe, $since, $limit);
         })();
@@ -398,6 +535,10 @@ class twofinance extends Exchange {
 
     public function parse_order_status(?string $status): ?string {
         $statuses = array(
+            '0' => 'canceled',
+            '1' => 'open',
+            '2' => 'closed',
+            '3' => 'open',
             'accepted' => 'open',
             'open' => 'open',
             'partially_filled' => 'open',
@@ -412,9 +553,15 @@ class twofinance extends Exchange {
     }
 
     public function parse_order(array $order, ?array $market = null): array {
+        $rawOrder = $order;
+        $order = $this->normalize_match_engine_event($order);
+        $orderSnapshot = $this->safe_dict($order, 'order_snapshot');
+        if ($orderSnapshot !== null) {
+            $order = $this->extend($order, $orderSnapshot);
+        }
         $marketId = $this->safe_string_2($order, 'market', 'symbol');
         $market = $this->safe_market($marketId, $market);
-        $timestamp = $this->safe_integer_2($order, 'timestamp_ms', 'created_at_ms');
+        $timestamp = $this->safe_integer_2($order, 'timestamp_ms', 'created_at_ms', $this->match_engine_timestamp($order));
         $feeCost = $this->safe_string($order, 'fee_amount');
         $fee = null;
         if ($feeCost !== null) {
@@ -423,25 +570,40 @@ class twofinance extends Exchange {
                 'currency' => $this->safe_string($order, 'fee_asset'),
             );
         }
+        $status = $this->safe_string_2($order, 'status', 'order_status');
+        if ($status === null) {
+            $eventType = $this->safe_string($order, 'event_type');
+            $eventStatuses = array(
+                'ORDER_ACCEPTED' => 'open',
+                'ORDER_UPDATED' => 'open',
+                'ORDER_MODIFIED' => 'open',
+                'ORDER_REPLACED' => 'open',
+                'ORDER_REDUCED' => 'open',
+                'ORDER_EXECUTED' => 'open',
+                'ORDER_CANCELED' => 'canceled',
+                'ORDER_REJECTED' => 'rejected',
+            );
+            $status = $this->safe_string($eventStatuses, $eventType);
+        }
         return $this->safe_order(array(
-            'id' => $this->safe_string_2($order, 'id', 'order_id'),
+            'id' => $this->safe_string_n($order, array( 'id', 'order_id', 'client_order_id' )),
             'clientOrderId' => $this->safe_string($order, 'client_order_id'),
-            'info' => $order,
+            'info' => $rawOrder,
             'timestamp' => $timestamp,
             'datetime' => $this->iso8601($timestamp),
             'lastTradeTimestamp' => $this->safe_integer($order, 'last_trade_timestamp_ms'),
-            'status' => $this->parse_order_status($this->safe_string($order, 'status')),
+            'status' => $this->parse_order_status($status),
             'symbol' => $market['symbol'],
-            'type' => $this->safe_string($order, 'type'),
+            'type' => $this->safe_string_lower_2($order, 'type', 'order_type'),
             'timeInForce' => $this->safe_string($order, 'time_in_force'),
             'postOnly' => $this->safe_bool($order, 'post_only'),
-            'side' => $this->safe_string($order, 'side'),
+            'side' => $this->safe_string_lower($order, 'side'),
             'price' => $this->safe_string($order, 'price'),
             'triggerPrice' => null,
             'cost' => $this->safe_string($order, 'cost'),
-            'amount' => $this->safe_string($order, 'amount'),
-            'filled' => $this->safe_string($order, 'filled'),
-            'remaining' => $this->safe_string($order, 'remaining'),
+            'amount' => $this->safe_string_2($order, 'amount', 'quantity'),
+            'filled' => $this->safe_string_2($order, 'filled', 'executed_quantity'),
+            'remaining' => $this->safe_string_2($order, 'remaining', 'leaves_quantity'),
             'fee' => $fee,
             'average' => $this->safe_string($order, 'average'),
             'trades' => null,
@@ -469,13 +631,48 @@ class twofinance extends Exchange {
             if ($timeInForce !== null) {
                 $request['time_in_force'] = $timeInForce;
             }
+            $transport = $this->safe_string($this->options, 'orderTransport', 'websocket');
+            if ($transport === 'websocket') {
+                $walletId = $this->match_engine_wallet_id($params);
+                $symbolId = $this->match_engine_symbol_id($market, $params);
+                if ($walletId === null || $symbolId === null) {
+                    throw new ArgumentsRequired($this->id . ' createOrder via Match Engine WebSocket requires $walletId and symbolId');
+                }
+                $idempotencyKey = $this->safe_string_2($params, 'idempotencyKey', 'idempotency_key', $clientOrderId);
+                $engineId = $this->safe_string_2($params, 'engineId', 'engine_id', $this->safe_string($this->options, 'engineId'));
+                $params = $this->omit($params, array( 'walletId', 'wallet_id', 'accountId', 'account_id', 'symbolId', 'symbol_id', 'engineId', 'engine_id', 'idempotencyKey', 'idempotency_key' ));
+                $command = array(
+                    'schema' => 'matchengine.order_command.v2',
+                    'version' => 2,
+                    'message_type' => 'ORDER',
+                    'operation' => 'ADD',
+                    'client_order_id' => $clientOrderId,
+                    'idempotency_key' => $idempotencyKey,
+                    'wallet_id' => $walletId,
+                    'symbol_id' => $symbolId,
+                    'market' => $market['id'],
+                    'side' => strtoupper($side),
+                    'order_type' => strtoupper($type),
+                    'quantity' => $this->amount_to_precision($symbol, $amount),
+                );
+                if ($engineId !== null) {
+                    $command['engine_id'] = $engineId;
+                }
+                if ($price !== null) {
+                    $command['price'] = $this->price_to_precision($symbol, $price);
+                }
+                if ($timeInForce !== null) {
+                    $command['time_in_force'] = strtoupper($timeInForce);
+                }
+                $wsResponse = Async\await($this->request_order_ws('order.create', $this->extend($command, $params)));
+                return $this->parse_order($wsResponse, $market);
+            }
             $defaultAccountId = $this->safe_string($this->options, 'accountId', $this->apiKey);
             $accountId = $this->safe_string_2($params, 'accountId', 'account_id', $defaultAccountId);
             $params = $this->omit($params, array( 'accountId', 'account_id' ));
             $request['account_id'] = $accountId;
-            $transport = $this->safe_string($this->options, 'orderTransport', 'websocket');
-            $response = ($transport === 'websocket') ? Async\await($this->request_order_ws('order.create', $this->extend($request, $params)) : await $this->privatePostApiV1ExchangeOrders($this->extend($request, $params)));
-            return $this->parse_order($response, $market);
+            $restResponse = Async\await($this->privatePostApiV2ExchangeOrders($this->extend($request, $params)));
+            return $this->parse_order($restResponse, $market);
         })();
     }
 
@@ -486,16 +683,34 @@ class twofinance extends Exchange {
                 Async\await($this->load_markets());
                 $market = $this->market($symbol);
             }
-            $defaultAccountId = $this->safe_string($this->options, 'accountId', $this->apiKey);
-            $accountId = $this->safe_string_2($params, 'accountId', 'account_id', $defaultAccountId);
-            $params = $this->omit($params, array( 'accountId', 'account_id' ));
-            $request = array( 'order_id' => $id, 'account_id' => $accountId );
-            if ($market !== null) {
-                $request['market'] = $market['id'];
-            }
             $transport = $this->safe_string($this->options, 'orderTransport', 'websocket');
-            $response = ($transport === 'websocket') ? Async\await($this->request_order_ws('order.cancel', $this->extend($request, $params)) : await $this->privateDeleteApiV1ExchangeOrdersOrderId($this->extend(array( 'order_id' => $id ), $params)));
-            return $this->parse_order($response, $market);
+            if ($transport === 'websocket') {
+                $walletId = $this->match_engine_wallet_id($params);
+                if ($walletId === null) {
+                    throw new ArgumentsRequired($this->id . ' cancelOrder via Match Engine WebSocket requires walletId');
+                }
+                $command = array(
+                    'schema' => 'matchengine.order_command.v2',
+                    'version' => 2,
+                    'message_type' => 'ORDER',
+                    'operation' => 'DELETE',
+                    'client_order_id' => $this->safe_string_2($params, 'clientOrderId', 'client_order_id'),
+                    'wallet_id' => $walletId,
+                    'order_id' => $id,
+                );
+                if ($market !== null) {
+                    $symbolId = $this->match_engine_symbol_id($market, $params);
+                    if ($symbolId !== null) {
+                        $command['symbol_id'] = $symbolId;
+                    }
+                    $command['market'] = $market['id'];
+                }
+                $params = $this->omit($params, array( 'walletId', 'wallet_id', 'accountId', 'account_id', 'symbolId', 'symbol_id', 'clientOrderId', 'client_order_id' ));
+                $wsResponse = Async\await($this->request_order_ws('order.cancel', $this->extend($command, $params)));
+                return $this->parse_order($wsResponse, $market);
+            }
+            $restResponse = Async\await($this->privateDeleteApiV2ExchangeOrdersOrderId($this->extend(array( 'order_id' => $id ), $params)));
+            return $this->parse_order($restResponse, $market);
         })();
     }
 
@@ -545,24 +760,28 @@ class twofinance extends Exchange {
             try {
                 $this->throw_exactly_matched_exception($this->exceptions['exact'], $code, $feedback);
             } catch (Exception $e) {
-                $client->close();
                 $client->reject($e, $requestId);
                 return;
             }
             $error = new ExchangeError($feedback);
-            $client->close();
             $client->reject($error, $requestId);
             return;
         }
-        $client->close();
         $client->resolve($data, $requestId);
     }
 
     public function handle_market_data_message($client, $message) {
         $rawChannel = $this->safe_string_2($message, 'channel', 'topic');
         $channel = $this->normalize_market_data_channel($rawChannel);
+        $event = $this->normalize_match_engine_event($message);
+        $eventType = $this->safe_string_upper($event, 'event_type');
+        $legacyType = $this->safe_integer($message, 'type');
         if ($channel === null) {
-            return;
+            if ($eventType === 'TRADE' || $eventType === 'TRADE_EXECUTED' || $eventType === 'ORDER_TRADE' || $legacyType === 8) {
+                $channel = 'trades';
+            } elseif ($eventType === 'BOOK_UPDATED' || $eventType === 'ORDER_BOOK_SNAPSHOT' || $eventType === 'BOOK_SNAPSHOT' || $eventType === 'ORDER_BOOK_DIFF' || $eventType === 'BOOK_DIFF' || $eventType === 'LEVEL_UPDATED' || $legacyType === 5 || $legacyType === 6) {
+                $channel = 'orderbook';
+            }
         }
         if ($channel === 'orderbook') {
             $this->handle_order_book_message($client, $message);
@@ -593,13 +812,29 @@ class twofinance extends Exchange {
         return $this->safe_value_2($message, 'data', 'payload', $message);
     }
 
+    public function normalize_match_engine_levels($levels): array {
+        $result = array();
+        for ($i = 0; $i < count($levels); $i++) {
+            $level = $levels[$i];
+            if ((gettype($level) === 'array' && array_keys($level) === array_keys(array_keys($level)))) {
+                $result[] = $level;
+            } else {
+                $result[] = array( $this->safe_value($level, 'price'), $this->safe_value_2($level, 'quantity', 'amount') );
+            }
+        }
+        return $result;
+    }
+
     public function handle_order_book_message($client, $message) {
-        $marketId = $this->safe_string_2($message, 'market', 'symbol');
-        $market = $this->safe_market($marketId);
+        $market = $this->market_from_match_engine_message($message);
         $symbol = $market['symbol'];
-        $data = $this->market_data_payload($message);
-        $timestamp = $this->safe_integer_2($data, 'timestamp_ms', 'timestamp', $this->safe_integer_2($message, 'timestamp_ms', 'timestamp'));
-        $snapshot = $this->parse_order_book($data, $symbol, $timestamp);
+        $data = $this->normalize_match_engine_event($this->market_data_payload($message));
+        $timestamp = $this->match_engine_timestamp($this->extend(array(), $message, $data));
+        $normalized = $this->extend(array(), $data, array(
+            'bids' => $this->normalize_match_engine_levels($this->safe_list($data, 'bids', array())),
+            'asks' => $this->normalize_match_engine_levels($this->safe_list($data, 'asks', array())),
+        ));
+        $snapshot = $this->parse_order_book($normalized, $symbol, $timestamp);
         $orderbook = null;
         if (!(is_array($this->orderbooks) && array_key_exists($symbol, $this->orderbooks))) {
             $orderbook = $this->order_book();
@@ -614,8 +849,7 @@ class twofinance extends Exchange {
     }
 
     public function handle_trades_message($client, $message) {
-        $marketId = $this->safe_string_2($message, 'market', 'symbol');
-        $market = $this->safe_market($marketId);
+        $market = $this->market_from_match_engine_message($message);
         $symbol = $market['symbol'];
         $stored = $this->safe_value($this->trades, $symbol);
         if ($stored === null) {
@@ -624,18 +858,38 @@ class twofinance extends Exchange {
             $this->trades[$symbol] = $stored;
         }
         $data = $this->market_data_payload($message);
-        $trades = (gettype($data) === 'array' && array_keys($data) === array_keys(array_keys($data))) ? $data : $this->safe_list_2($data, 'trades', 'items', array( $data ));
+        $isEvent = $this->safe_value($message, 'event_type') !== null || $this->safe_value($message, 'schema') !== null || $this->safe_integer($message, 'type') === 8;
+        $trades = null;
+        if ($isEvent) {
+            $trades = array( $message );
+        } elseif ((gettype($data) === 'array' && array_keys($data) === array_keys(array_keys($data)))) {
+            $trades = $data;
+        } else {
+            $trades = $this->safe_list_2($data, 'trades', 'items', array( $data ));
+        }
         $parsed = $this->parse_trades($trades, $market);
         for ($i = 0; $i < count($parsed); $i++) {
             $stored->append($parsed[$i]);
         }
         $messageHash = 'trades:' . $market['id'];
         $client->resolve($stored, $messageHash);
+        if (strlen($parsed) > 0) {
+            $trade = $this->safe_value($parsed, strlen($parsed) - 1);
+            $ticker = $this->safe_ticker(array(
+                'symbol' => $symbol,
+                'timestamp' => $trade['timestamp'],
+                'datetime' => $trade['datetime'],
+                'last' => $trade['price'],
+                'close' => $trade['price'],
+                'info' => $message,
+            ), $market);
+            $this->tickers[$symbol] = $ticker;
+            $client->resolve($ticker, 'ticker:' . $market['id']);
+        }
     }
 
     public function handle_ticker_message($client, $message) {
-        $marketId = $this->safe_string_2($message, 'market', 'symbol');
-        $market = $this->safe_market($marketId);
+        $market = $this->market_from_match_engine_message($message);
         $data = $this->market_data_payload($message);
         $ticker = $this->parse_ticker($data, $market);
         $this->tickers[$market['symbol']] = $ticker;
@@ -650,7 +904,7 @@ class twofinance extends Exchange {
                 Async\await($this->load_markets());
                 $market = $this->market($symbol);
             }
-            $response = Async\await($this->fetch_with_retry('privateGetApiV1ExchangeOrdersOrderId', $this->extend(array( 'order_id' => $id ), $params)));
+            $response = Async\await($this->fetch_with_retry('privateGetApiV2ExchangeOrdersOrderId', $this->extend(array( 'order_id' => $id ), $params)));
             return $this->parse_order($response, $market);
         })();
     }
@@ -670,7 +924,7 @@ class twofinance extends Exchange {
             if ($limit !== null) {
                 $request['limit'] = $limit;
             }
-            $response = Async\await($this->fetch_with_retry('privateGetApiV1ExchangeOrdersOpen', $this->extend($request, $params)));
+            $response = Async\await($this->fetch_with_retry('privateGetApiV2ExchangeOrdersOpen', $this->extend($request, $params)));
             $orders = $this->safe_list($response, 'orders', $response);
             return $this->parse_orders($orders, $market, $since, $limit);
         })();
@@ -691,7 +945,7 @@ class twofinance extends Exchange {
             if ($limit !== null) {
                 $request['limit'] = $limit;
             }
-            $response = Async\await($this->fetch_with_retry('privateGetApiV1ExchangeOrdersClosed', $this->extend($request, $params)));
+            $response = Async\await($this->fetch_with_retry('privateGetApiV2ExchangeOrdersClosed', $this->extend($request, $params)));
             $orders = $this->safe_list($response, 'orders', $response);
             return $this->parse_orders($orders, $market, $since, $limit);
         })();
@@ -712,7 +966,7 @@ class twofinance extends Exchange {
             if ($limit !== null) {
                 $request['limit'] = $limit;
             }
-            $response = Async\await($this->fetch_with_retry('privateGetApiV1ExchangeMyTrades', $this->extend($request, $params)));
+            $response = Async\await($this->fetch_with_retry('privateGetApiV2ExchangeMyTrades', $this->extend($request, $params)));
             $trades = $this->safe_list($response, 'trades', $response);
             return $this->parse_trades($trades, $market, $since, $limit);
         })();
@@ -720,7 +974,7 @@ class twofinance extends Exchange {
 
     public function fetch_balance($params = array()): PromiseInterface {
         return Async\async(function () use ($params) {
-            $response = Async\await($this->fetch_with_retry('privateGetApiV1ExchangeAccountBalance', $params));
+            $response = Async\await($this->fetch_with_retry('privateGetApiV2ExchangeAccountBalance', $params));
             $balances = $this->safe_value_2($response, 'balances', 'assets', $response);
             $result = array( 'info' => $response );
             $keys = is_array($balances) ? array_keys($balances) : array();

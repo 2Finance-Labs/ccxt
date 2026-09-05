@@ -12,7 +12,7 @@ public partial class twofinance : Exchange
             { "name", "2Finance" },
             { "countries", new List<object>() {} },
             { "rateLimit", 100 },
-            { "version", "v1" },
+            { "version", "v2" },
             { "precisionMode", DECIMAL_PLACES },
             { "has", new Dictionary<string, object>() {
                 { "CORS", true },
@@ -65,33 +65,33 @@ public partial class twofinance : Exchange
             { "api", new Dictionary<string, object>() {
                 { "public", new Dictionary<string, object>() {
                     { "get", new Dictionary<string, object>() {
-                        { "api/v1/exchange/markets", 1 },
-                        { "api/v1/exchange/markets/{market}", 1 },
-                        { "api/v1/exchange/markets/{market}/ticker", 1 },
-                        { "api/v1/exchange/markets/{market}/orderbook", 1 },
-                        { "api/v1/exchange/markets/{market}/trades", 1 },
-                        { "api/v1/exchange/markets/{market}/ohlcv", 1 },
-                        { "api/v1/exchange/time", 1 },
-                        { "api/v1/exchange/status", 1 },
-                        { "api/v1/exchange/audit/batches/{batch_id}", 1 },
-                        { "api/v1/exchange/audit/events/{event_id}", 1 },
-                        { "api/v1/exchange/audit/sequences/{engine_id}/{sequence}", 1 },
-                        { "api/v1/exchange/recovery/{engine_id}", 1 },
+                        { "api/v2/exchange/markets", 1 },
+                        { "api/v2/exchange/markets/{market}", 1 },
+                        { "api/v2/exchange/markets/{market}/ticker", 1 },
+                        { "api/v2/exchange/markets/{market}/orderbook", 1 },
+                        { "api/v2/exchange/markets/{market}/trades", 1 },
+                        { "api/v2/exchange/markets/{market}/ohlcv", 1 },
+                        { "api/v2/exchange/time", 1 },
+                        { "api/v2/exchange/status", 1 },
+                        { "api/v2/exchange/audit/batches/{batch_id}", 1 },
+                        { "api/v2/exchange/audit/events/{event_id}", 1 },
+                        { "api/v2/exchange/audit/sequences/{engine_id}/{sequence}", 1 },
+                        { "api/v2/exchange/recovery/{engine_id}", 1 },
                     } },
                 } },
                 { "private", new Dictionary<string, object>() {
                     { "get", new Dictionary<string, object>() {
-                        { "api/v1/exchange/account/balance", 1 },
-                        { "api/v1/exchange/orders/{order_id}", 1 },
-                        { "api/v1/exchange/orders/open", 1 },
-                        { "api/v1/exchange/orders/closed", 1 },
-                        { "api/v1/exchange/my/trades", 1 },
+                        { "api/v2/exchange/account/balance", 1 },
+                        { "api/v2/exchange/orders/{order_id}", 1 },
+                        { "api/v2/exchange/orders/open", 1 },
+                        { "api/v2/exchange/orders/closed", 1 },
+                        { "api/v2/exchange/my/trades", 1 },
                     } },
                     { "post", new Dictionary<string, object>() {
-                        { "api/v1/exchange/orders", 1 },
+                        { "api/v2/exchange/orders", 1 },
                     } },
                     { "delete", new Dictionary<string, object>() {
-                        { "api/v1/exchange/orders/{order_id}", 1 },
+                        { "api/v2/exchange/orders/{order_id}", 1 },
                     } },
                 } },
             } },
@@ -121,6 +121,9 @@ public partial class twofinance : Exchange
                 { "orderTransport", "websocket" },
                 { "orderWsTimeout", 10000 },
                 { "accountId", null },
+                { "walletId", null },
+                { "engineId", null },
+                { "symbolIds", new Dictionary<string, object>() {} },
                 { "tradesLimit", 1000 },
             } },
         });
@@ -131,6 +134,112 @@ public partial class twofinance : Exchange
         return encodeURIComponent(marketId);
     }
 
+    public virtual object matchEngineSymbolId(object market, object parameters = null)
+    {
+        parameters ??= new Dictionary<string, object>();
+        object symbolId = this.safeInteger2(parameters, "symbolId", "symbol_id");
+        if (isTrue(isEqual(symbolId, null)))
+        {
+            object info = this.safeDict(market, "info", new Dictionary<string, object>() {});
+            symbolId = this.safeInteger2(info, "symbol_id", "symbolId");
+        }
+        if (isTrue(isEqual(symbolId, null)))
+        {
+            object symbolIds = this.safeDict(this.options, "symbolIds", new Dictionary<string, object>() {});
+            symbolId = this.safeInteger2(symbolIds, getValue(market, "id"), getValue(market, "symbol"));
+        }
+        return symbolId;
+    }
+
+    public virtual object matchEngineWalletId(object parameters = null)
+    {
+        parameters ??= new Dictionary<string, object>();
+        object configuredWalletId = this.safeInteger2(this.options, "walletId", "accountId");
+        return this.safeIntegerN(parameters, new List<object>() {"walletId", "wallet_id", "accountId", "account_id"}, configuredWalletId);
+    }
+
+    public virtual object normalizeMatchEngineEvent(object message)
+    {
+        object schema = this.safeString(message, "schema");
+        object version = this.safeInteger(message, "version", 3);
+        if (isTrue(isTrue(!isEqual(schema, null)) && isTrue(isEqual(getIndexOf(schema, "matchengine.event."), 0))))
+        {
+            object supported = isTrue((isTrue(isEqual(schema, "matchengine.event.v2")) && isTrue(isEqual(version, 2)))) || isTrue((isTrue(isEqual(schema, "matchengine.event.v3")) && isTrue(isEqual(version, 3))));
+            if (!isTrue(supported))
+            {
+                throw new ExchangeError ((string)add(add(add(add(this.id, " unsupported Match Engine event schema/version: "), schema), "/"), version)) ;
+            }
+        }
+        object payload = this.safeDict(message, "payload");
+        if (isTrue(isEqual(payload, null)))
+        {
+            return message;
+        }
+        object eventVar = this.extend(new Dictionary<string, object>() {}, payload);
+        object envelopeKeys = new List<object>() {"schema", "version", "engine_id", "sequence", "event_id", "event_type", "symbol_id", "market", "timestamp_ns"};
+        for (object i = 0; isLessThan(i, getArrayLength(envelopeKeys)); postFixIncrement(ref i))
+        {
+            object key = getValue(envelopeKeys, i);
+            if (isTrue(!isTrue((inOp(eventVar, key))) && isTrue((inOp(message, key)))))
+            {
+                ((IDictionary<string,object>)eventVar)[(string)key] = getValue(message, key);
+            }
+        }
+        return eventVar;
+    }
+
+    public virtual object matchEngineTimestamp(object message)
+    {
+        object timestampMs = this.safeInteger(message, "timestamp_ms");
+        if (isTrue(!isEqual(timestampMs, null)))
+        {
+            return timestampMs;
+        }
+        object timestampNs = this.safeNumber(message, "timestamp_ns");
+        if (isTrue(!isEqual(timestampNs, null)))
+        {
+            return (Math.Floor(Double.Parse((divide(timestampNs, 1000000)).ToString())));
+        }
+        object timestamp = this.safeNumber(message, "timestamp");
+        if (isTrue(isEqual(timestamp, null)))
+        {
+            return null;
+        }
+        if (isTrue(isGreaterThan(timestamp, 1000000000000000)))
+        {
+            return (Math.Floor(Double.Parse((divide(timestamp, 1000000)).ToString())));
+        }
+        if (isTrue(isLessThan(timestamp, 1000000000000)))
+        {
+            return (Math.Floor(Double.Parse((multiply(timestamp, 1000)).ToString())));
+        }
+        return (Math.Floor(Double.Parse((timestamp).ToString())));
+    }
+
+    public virtual object marketFromMatchEngineMessage(object message)
+    {
+        object eventVar = this.normalizeMatchEngineEvent(message);
+        object marketId = this.safeString2(eventVar, "market", "symbol");
+        if (isTrue(!isEqual(marketId, null)))
+        {
+            return this.safeMarket(marketId);
+        }
+        object symbolId = this.safeInteger2(eventVar, "symbol_id", "symbolId");
+        if (isTrue(!isEqual(symbolId, null)))
+        {
+            object symbols = new List<object>(((IDictionary<string,object>)this.markets).Keys);
+            for (object i = 0; isLessThan(i, getArrayLength(symbols)); postFixIncrement(ref i))
+            {
+                object market = getValue(this.markets, getValue(symbols, i));
+                if (isTrue(isEqual(this.matchEngineSymbolId(market), symbolId)))
+                {
+                    return market;
+                }
+            }
+        }
+        throw new BadSymbol ((string)add(this.id, " could not resolve market from Match Engine message")) ;
+    }
+
     public override object parseMarket(object market)
     {
         object id = this.safeString2(market, "id", "market");
@@ -139,6 +248,7 @@ public partial class twofinance : Exchange
         object bs = this.safeString(market, "base", this.safeString(parts, 0));
         object quote = this.safeString(market, "quote", this.safeString(parts, 1));
         object type = this.safeString(market, "type", "spot");
+        object precision = this.safeDict(market, "precision", new Dictionary<string, object>() {});
         return new Dictionary<string, object>() {
             { "id", id },
             { "symbol", symbol },
@@ -165,7 +275,10 @@ public partial class twofinance : Exchange
             { "expiryDatetime", null },
             { "strike", null },
             { "optionType", null },
-            { "precision", this.safeValue(market, "precision", new Dictionary<string, object>() {}) },
+            { "precision", new Dictionary<string, object>() {
+                { "amount", this.safeInteger(precision, "amount") },
+                { "price", this.safeInteger(precision, "price") },
+            } },
             { "limits", this.safeValue(market, "limits", new Dictionary<string, object>() {}) },
             { "created", null },
             { "info", market },
@@ -175,7 +288,7 @@ public partial class twofinance : Exchange
     public async override Task<object> fetchMarkets(object parameters = null)
     {
         parameters ??= new Dictionary<string, object>();
-        object response = await this.fetchWithRetry("publicGetApiV1ExchangeMarkets", parameters);
+        object response = await this.fetchWithRetry("publicGetApiV2ExchangeMarkets", parameters);
         object markets = this.safeList(response, "markets", response);
         return this.parseMarkets(markets);
     }
@@ -183,7 +296,7 @@ public partial class twofinance : Exchange
     public async override Task<object> fetchTime(object parameters = null)
     {
         parameters ??= new Dictionary<string, object>();
-        object response = await this.fetchWithRetry("publicGetApiV1ExchangeTime", parameters);
+        object response = await this.fetchWithRetry("publicGetApiV2ExchangeTime", parameters);
         return this.safeInteger2(response, "timestamp_ms", "server_time");
     }
 
@@ -222,7 +335,7 @@ public partial class twofinance : Exchange
         parameters ??= new Dictionary<string, object>();
         await this.loadMarkets();
         object market = this.market(symbol);
-        object response = await this.fetchWithRetry("publicGetApiV1ExchangeMarketsMarketTicker", this.extend(new Dictionary<string, object>() {
+        object response = await this.fetchWithRetry("publicGetApiV2ExchangeMarketsMarketTicker", this.extend(new Dictionary<string, object>() {
             { "market", this.encodeMarketId(getValue(market, "id")) },
         }, parameters));
         return this.parseTicker(response, market);
@@ -250,7 +363,7 @@ public partial class twofinance : Exchange
         {
             ((IDictionary<string,object>)request)["limit"] = limit;
         }
-        object response = await this.fetchWithRetry("publicGetApiV1ExchangeMarketsMarketOrderbook", this.extend(request, parameters));
+        object response = await this.fetchWithRetry("publicGetApiV2ExchangeMarketsMarketOrderbook", this.extend(request, parameters));
         object timestamp = this.safeInteger2(response, "timestamp_ms", "timestamp");
         return this.parseOrderBook(response, getValue(market, "symbol"), timestamp, "bids", "asks", "price", "amount");
     }
@@ -267,35 +380,79 @@ public partial class twofinance : Exchange
 
     public override object parseTrade(object trade, object market = null)
     {
+        object rawTrade = trade;
+        trade = this.normalizeMatchEngineEvent(trade);
         object marketId = this.safeString2(trade, "market", "symbol");
         market = this.safeMarket(marketId, market);
-        object timestamp = this.safeInteger2(trade, "timestamp_ms", "timestamp");
+        object timestamp = this.matchEngineTimestamp(trade);
         object price = this.safeString(trade, "price");
-        object amount = this.safeString2(trade, "amount", "base_amount");
-        object cost = this.safeString2(trade, "cost", "quote_amount");
+        object amount = this.safeStringN(trade, new List<object>() {"gross_base_amount", "amount", "base_amount", "quantity"});
+        object cost = this.safeStringN(trade, new List<object>() {"gross_quote_amount", "cost", "quote_amount", "quote_quantity", "value"});
+        object side = this.safeStringLower(trade, "side");
         object feeCost = this.safeString(trade, "fee_amount");
+        object feeCurrency = this.safeString(trade, "fee_asset");
+        object feeAsset = this.safeValue(trade, "fee_asset");
+        if (isTrue(isTrue(!isEqual(this.safeValue(trade, "buyer_fee_asset"), null)) || isTrue(!isEqual(this.safeValue(trade, "seller_fee_asset"), null))))
+        {
+            if (isTrue(isEqual(side, "buy")))
+            {
+                feeCost = this.safeString(trade, "buyer_fee_amount");
+                feeCurrency = this.safeString(trade, "buyer_fee_asset");
+            } else if (isTrue(isEqual(side, "sell")))
+            {
+                feeCost = this.safeString(trade, "seller_fee_amount");
+                feeCurrency = this.safeString(trade, "seller_fee_asset");
+            }
+        } else if (isTrue(isTrue(!isEqual(feeAsset, null)) && isTrue((feeAsset is IDictionary<string, object>))))
+        {
+            if (isTrue(isEqual(side, "buy")))
+            {
+                feeCost = this.safeString2(trade, "buyer_fee_amount", "buyer_fee");
+                feeCurrency = this.safeString(trade, "base_asset", getValue(market, "base"));
+            } else if (isTrue(isEqual(side, "sell")))
+            {
+                feeCost = this.safeString2(trade, "seller_fee_amount", "seller_fee");
+                feeCurrency = this.safeString(trade, "quote_asset", getValue(market, "quote"));
+            }
+        }
         object fee = null;
-        if (isTrue(!isEqual(feeCost, null)))
+        if (isTrue(isTrue(!isEqual(feeCost, null)) && isTrue(!isEqual(feeCurrency, null))))
         {
             fee = new Dictionary<string, object>() {
                 { "cost", feeCost },
-                { "currency", this.safeString(trade, "fee_asset") },
+                { "currency", feeCurrency },
             };
+        }
+        object orderId = this.safeStringN(trade, new List<object>() {"order", "order_id"});
+        if (isTrue(isEqual(orderId, null)))
+        {
+            orderId = ((bool) isTrue((isEqual(side, "buy")))) ? this.safeString(trade, "buyer_order_id") : this.safeString(trade, "seller_order_id");
+        }
+        if (isTrue(isEqual(orderId, null)))
+        {
+            orderId = this.safeStringN(trade, new List<object>() {"taker_order_id", "maker_order_id"});
+        }
+        object takerOrMaker = this.safeString2(trade, "takerOrMaker", "liquidity");
+        object liquidity = this.safeDict(trade, "liquidity");
+        if (isTrue(isTrue(!isEqual(liquidity, null)) && isTrue(!isEqual(side, null))))
+        {
+            object liquiditySide = ((bool) isTrue((isEqual(side, "buy")))) ? "buyer" : "seller";
+            takerOrMaker = this.safeStringLower(liquidity, liquiditySide);
         }
         return this.safeTrade(new Dictionary<string, object>() {
             { "id", this.safeString2(trade, "id", "trade_id") },
-            { "order", this.safeString2(trade, "order", "order_id") },
+            { "order", orderId },
             { "timestamp", timestamp },
             { "datetime", this.iso8601(timestamp) },
             { "symbol", getValue(market, "symbol") },
-            { "type", this.safeString(trade, "type") },
-            { "side", this.safeString(trade, "side") },
-            { "takerOrMaker", this.safeString2(trade, "takerOrMaker", "liquidity") },
+            { "type", this.safeStringLower(trade, "order_type", this.safeStringLower(trade, "type")) },
+            { "side", side },
+            { "takerOrMaker", takerOrMaker },
             { "price", price },
             { "amount", amount },
             { "cost", cost },
             { "fee", fee },
-            { "info", trade },
+            { "info", rawTrade },
         }, market);
     }
 
@@ -315,7 +472,7 @@ public partial class twofinance : Exchange
         {
             ((IDictionary<string,object>)request)["limit"] = limit;
         }
-        object response = await this.fetchWithRetry("publicGetApiV1ExchangeMarketsMarketTrades", this.extend(request, parameters));
+        object response = await this.fetchWithRetry("publicGetApiV2ExchangeMarketsMarketTrades", this.extend(request, parameters));
         object trades = this.safeList(response, "trades", response);
         return this.parseTrades(trades, market, since, limit);
     }
@@ -348,10 +505,21 @@ public partial class twofinance : Exchange
         {
             await this.loadHttpProxyAgent();
         }
+        object symbolId = this.matchEngineSymbolId(market, parameters);
+        if (isTrue(isEqual(symbolId, null)))
+        {
+            throw new ArgumentsRequired ((string)add(add(add(this.id, " requires a Match Engine symbolId for "), getValue(market, "symbol")), "; return symbol_id from fetchMarkets, set options.symbolIds, or pass params.symbolId")) ;
+        }
+        parameters = this.omit(parameters, new List<object>() {"symbolId", "symbol_id"});
+        object streamTypes = new Dictionary<string, object>() {
+            { "orderbook", "BOOK" },
+            { "trades", "TRADE" },
+            { "ticker", "TRADE" },
+        };
+        object streamType = this.safeString(streamTypes, channel, ((string)channel).ToUpper());
         object message = this.extend(new Dictionary<string, object>() {
-            { "op", "subscribe" },
-            { "channel", channel },
-            { "market", getValue(market, "id") },
+            { "method", "subscribe" },
+            { "params", new List<object>() {add(add(((object)symbolId).ToString(), "@"), streamType)} },
         }, parameters);
         return await this.watch(url, messageHash, message, messageHash);
     }
@@ -389,7 +557,7 @@ public partial class twofinance : Exchange
         {
             ((IDictionary<string,object>)request)["until"] = until;
         }
-        object response = await this.fetchWithRetry("publicGetApiV1ExchangeMarketsMarketOhlcv", this.extend(request, parameters));
+        object response = await this.fetchWithRetry("publicGetApiV2ExchangeMarketsMarketOhlcv", this.extend(request, parameters));
         object candles = this.safeList2(response, "ohlcv", "candles", response);
         return this.parseOHLCVs(candles, market, timeframe, since, limit);
     }
@@ -397,6 +565,10 @@ public partial class twofinance : Exchange
     public virtual object parseOrderStatus(object status)
     {
         object statuses = new Dictionary<string, object>() {
+            { "0", "canceled" },
+            { "1", "open" },
+            { "2", "closed" },
+            { "3", "open" },
             { "accepted", "open" },
             { "open", "open" },
             { "partially_filled", "open" },
@@ -412,9 +584,16 @@ public partial class twofinance : Exchange
 
     public override object parseOrder(object order, object market = null)
     {
+        object rawOrder = order;
+        order = this.normalizeMatchEngineEvent(order);
+        object orderSnapshot = this.safeDict(order, "order_snapshot");
+        if (isTrue(!isEqual(orderSnapshot, null)))
+        {
+            order = this.extend(order, orderSnapshot);
+        }
         object marketId = this.safeString2(order, "market", "symbol");
         market = this.safeMarket(marketId, market);
-        object timestamp = this.safeInteger2(order, "timestamp_ms", "created_at_ms");
+        object timestamp = this.safeInteger2(order, "timestamp_ms", "created_at_ms", this.matchEngineTimestamp(order));
         object feeCost = this.safeString(order, "fee_amount");
         object fee = null;
         if (isTrue(!isEqual(feeCost, null)))
@@ -424,25 +603,41 @@ public partial class twofinance : Exchange
                 { "currency", this.safeString(order, "fee_asset") },
             };
         }
+        object status = this.safeString2(order, "status", "order_status");
+        if (isTrue(isEqual(status, null)))
+        {
+            object eventType = this.safeString(order, "event_type");
+            object eventStatuses = new Dictionary<string, object>() {
+                { "ORDER_ACCEPTED", "open" },
+                { "ORDER_UPDATED", "open" },
+                { "ORDER_MODIFIED", "open" },
+                { "ORDER_REPLACED", "open" },
+                { "ORDER_REDUCED", "open" },
+                { "ORDER_EXECUTED", "open" },
+                { "ORDER_CANCELED", "canceled" },
+                { "ORDER_REJECTED", "rejected" },
+            };
+            status = this.safeString(eventStatuses, eventType);
+        }
         return this.safeOrder(new Dictionary<string, object>() {
-            { "id", this.safeString2(order, "id", "order_id") },
+            { "id", this.safeStringN(order, new List<object>() {"id", "order_id", "client_order_id"}) },
             { "clientOrderId", this.safeString(order, "client_order_id") },
-            { "info", order },
+            { "info", rawOrder },
             { "timestamp", timestamp },
             { "datetime", this.iso8601(timestamp) },
             { "lastTradeTimestamp", this.safeInteger(order, "last_trade_timestamp_ms") },
-            { "status", this.parseOrderStatus(this.safeString(order, "status")) },
+            { "status", this.parseOrderStatus(status) },
             { "symbol", getValue(market, "symbol") },
-            { "type", this.safeString(order, "type") },
+            { "type", this.safeStringLower2(order, "type", "order_type") },
             { "timeInForce", this.safeString(order, "time_in_force") },
             { "postOnly", this.safeBool(order, "post_only") },
-            { "side", this.safeString(order, "side") },
+            { "side", this.safeStringLower(order, "side") },
             { "price", this.safeString(order, "price") },
             { "triggerPrice", null },
             { "cost", this.safeString(order, "cost") },
-            { "amount", this.safeString(order, "amount") },
-            { "filled", this.safeString(order, "filled") },
-            { "remaining", this.safeString(order, "remaining") },
+            { "amount", this.safeString2(order, "amount", "quantity") },
+            { "filled", this.safeString2(order, "filled", "executed_quantity") },
+            { "remaining", this.safeString2(order, "remaining", "leaves_quantity") },
             { "fee", fee },
             { "average", this.safeString(order, "average") },
             { "trades", null },
@@ -473,13 +668,53 @@ public partial class twofinance : Exchange
         {
             ((IDictionary<string,object>)request)["time_in_force"] = timeInForce;
         }
+        object transport = this.safeString(this.options, "orderTransport", "websocket");
+        if (isTrue(isEqual(transport, "websocket")))
+        {
+            object walletId = this.matchEngineWalletId(parameters);
+            object symbolId = this.matchEngineSymbolId(market, parameters);
+            if (isTrue(isTrue(isEqual(walletId, null)) || isTrue(isEqual(symbolId, null))))
+            {
+                throw new ArgumentsRequired ((string)add(this.id, " createOrder via Match Engine WebSocket requires walletId and symbolId")) ;
+            }
+            object idempotencyKey = this.safeString2(parameters, "idempotencyKey", "idempotency_key", clientOrderId);
+            object engineId = this.safeString2(parameters, "engineId", "engine_id", this.safeString(this.options, "engineId"));
+            parameters = this.omit(parameters, new List<object>() {"walletId", "wallet_id", "accountId", "account_id", "symbolId", "symbol_id", "engineId", "engine_id", "idempotencyKey", "idempotency_key"});
+            object command = new Dictionary<string, object>() {
+                { "schema", "matchengine.order_command.v2" },
+                { "version", 2 },
+                { "message_type", "ORDER" },
+                { "operation", "ADD" },
+                { "client_order_id", clientOrderId },
+                { "idempotency_key", idempotencyKey },
+                { "wallet_id", walletId },
+                { "symbol_id", symbolId },
+                { "market", getValue(market, "id") },
+                { "side", ((string)side).ToUpper() },
+                { "order_type", ((string)type).ToUpper() },
+                { "quantity", this.amountToPrecision(symbol, amount) },
+            };
+            if (isTrue(!isEqual(engineId, null)))
+            {
+                ((IDictionary<string,object>)command)["engine_id"] = engineId;
+            }
+            if (isTrue(!isEqual(price, null)))
+            {
+                ((IDictionary<string,object>)command)["price"] = this.priceToPrecision(symbol, price);
+            }
+            if (isTrue(!isEqual(timeInForce, null)))
+            {
+                ((IDictionary<string,object>)command)["time_in_force"] = ((string)timeInForce).ToUpper();
+            }
+            object wsResponse = await this.requestOrderWs("order.create", this.extend(command, parameters));
+            return this.parseOrder(wsResponse, market);
+        }
         object defaultAccountId = this.safeString(this.options, "accountId", this.apiKey);
         object accountId = this.safeString2(parameters, "accountId", "account_id", defaultAccountId);
         parameters = this.omit(parameters, new List<object>() {"accountId", "account_id"});
         ((IDictionary<string,object>)request)["account_id"] = accountId;
-        object transport = this.safeString(this.options, "orderTransport", "websocket");
-        object response = ((bool) isTrue((isEqual(transport, "websocket")))) ? await this.requestOrderWs("order.create", this.extend(request, parameters)) : await this.privatePostApiV1ExchangeOrders(this.extend(request, parameters));
-        return this.parseOrder(response, market);
+        object restResponse = await this.privatePostApiV2ExchangeOrders(this.extend(request, parameters));
+        return this.parseOrder(restResponse, market);
     }
 
     public async override Task<object> cancelOrder(object id, object symbol = null, object parameters = null)
@@ -491,22 +726,40 @@ public partial class twofinance : Exchange
             await this.loadMarkets();
             market = this.market(symbol);
         }
-        object defaultAccountId = this.safeString(this.options, "accountId", this.apiKey);
-        object accountId = this.safeString2(parameters, "accountId", "account_id", defaultAccountId);
-        parameters = this.omit(parameters, new List<object>() {"accountId", "account_id"});
-        object request = new Dictionary<string, object>() {
-            { "order_id", id },
-            { "account_id", accountId },
-        };
-        if (isTrue(!isEqual(market, null)))
-        {
-            ((IDictionary<string,object>)request)["market"] = getValue(market, "id");
-        }
         object transport = this.safeString(this.options, "orderTransport", "websocket");
-        object response = ((bool) isTrue((isEqual(transport, "websocket")))) ? await this.requestOrderWs("order.cancel", this.extend(request, parameters)) : await this.privateDeleteApiV1ExchangeOrdersOrderId(this.extend(new Dictionary<string, object>() {
-    { "order_id", id },
-}, parameters));
-        return this.parseOrder(response, market);
+        if (isTrue(isEqual(transport, "websocket")))
+        {
+            object walletId = this.matchEngineWalletId(parameters);
+            if (isTrue(isEqual(walletId, null)))
+            {
+                throw new ArgumentsRequired ((string)add(this.id, " cancelOrder via Match Engine WebSocket requires walletId")) ;
+            }
+            object command = new Dictionary<string, object>() {
+                { "schema", "matchengine.order_command.v2" },
+                { "version", 2 },
+                { "message_type", "ORDER" },
+                { "operation", "DELETE" },
+                { "client_order_id", this.safeString2(parameters, "clientOrderId", "client_order_id") },
+                { "wallet_id", walletId },
+                { "order_id", id },
+            };
+            if (isTrue(!isEqual(market, null)))
+            {
+                object symbolId = this.matchEngineSymbolId(market, parameters);
+                if (isTrue(!isEqual(symbolId, null)))
+                {
+                    ((IDictionary<string,object>)command)["symbol_id"] = symbolId;
+                }
+                ((IDictionary<string,object>)command)["market"] = getValue(market, "id");
+            }
+            parameters = this.omit(parameters, new List<object>() {"walletId", "wallet_id", "accountId", "account_id", "symbolId", "symbol_id", "clientOrderId", "client_order_id"});
+            object wsResponse = await this.requestOrderWs("order.cancel", this.extend(command, parameters));
+            return this.parseOrder(wsResponse, market);
+        }
+        object restResponse = await this.privateDeleteApiV2ExchangeOrdersOrderId(this.extend(new Dictionary<string, object>() {
+            { "order_id", id },
+        }, parameters));
+        return this.parseOrder(restResponse, market);
     }
 
     public async virtual Task<object> requestOrderWs(object op, object parameters = null)
@@ -563,16 +816,13 @@ public partial class twofinance : Exchange
                 this.throwExactlyMatchedException(getValue(this.exceptions, "exact"), code, feedback);
             } catch(Exception e)
             {
-                client.close();
                 client.reject(e, requestId);
                 return;
             }
             var error = new ExchangeError(feedback);
-            client.close();
             client.reject(error, requestId);
             return;
         }
-        client.close();
         client.resolve(data, requestId);
     }
 
@@ -580,9 +830,18 @@ public partial class twofinance : Exchange
     {
         object rawChannel = this.safeString2(message, "channel", "topic");
         object channel = this.normalizeMarketDataChannel(rawChannel);
+        object eventVar = this.normalizeMatchEngineEvent(message);
+        object eventType = this.safeStringUpper(eventVar, "event_type");
+        object legacyType = this.safeInteger(message, "type");
         if (isTrue(isEqual(channel, null)))
         {
-            return;
+            if (isTrue(isTrue(isTrue(isTrue(isEqual(eventType, "TRADE")) || isTrue(isEqual(eventType, "TRADE_EXECUTED"))) || isTrue(isEqual(eventType, "ORDER_TRADE"))) || isTrue(isEqual(legacyType, 8))))
+            {
+                channel = "trades";
+            } else if (isTrue(isTrue(isTrue(isTrue(isTrue(isTrue(isTrue(isTrue(isEqual(eventType, "BOOK_UPDATED")) || isTrue(isEqual(eventType, "ORDER_BOOK_SNAPSHOT"))) || isTrue(isEqual(eventType, "BOOK_SNAPSHOT"))) || isTrue(isEqual(eventType, "ORDER_BOOK_DIFF"))) || isTrue(isEqual(eventType, "BOOK_DIFF"))) || isTrue(isEqual(eventType, "LEVEL_UPDATED"))) || isTrue(isEqual(legacyType, 5))) || isTrue(isEqual(legacyType, 6))))
+            {
+                channel = "orderbook";
+            }
         }
         if (isTrue(isEqual(channel, "orderbook")))
         {
@@ -622,14 +881,34 @@ public partial class twofinance : Exchange
         return this.safeValue2(message, "data", "payload", message);
     }
 
+    public virtual object normalizeMatchEngineLevels(object levels)
+    {
+        object result = new List<object>() {};
+        for (object i = 0; isLessThan(i, getArrayLength(levels)); postFixIncrement(ref i))
+        {
+            object level = getValue(levels, i);
+            if (isTrue(((level is IList<object>) || (level.GetType().IsGenericType && level.GetType().GetGenericTypeDefinition().IsAssignableFrom(typeof(List<>))))))
+            {
+                ((IList<object>)result).Add(level);
+            } else
+            {
+                ((IList<object>)result).Add(new List<object> {this.safeValue(level, "price"), this.safeValue2(level, "quantity", "amount")});
+            }
+        }
+        return result;
+    }
+
     public virtual void handleOrderBookMessage(object client, object message)
     {
-        object marketId = this.safeString2(message, "market", "symbol");
-        object market = this.safeMarket(marketId);
+        object market = this.marketFromMatchEngineMessage(message);
         object symbol = getValue(market, "symbol");
-        object data = this.marketDataPayload(message);
-        object timestamp = this.safeInteger2(data, "timestamp_ms", "timestamp", this.safeInteger2(message, "timestamp_ms", "timestamp"));
-        object snapshot = this.parseOrderBook(data, symbol, timestamp);
+        object data = this.normalizeMatchEngineEvent(this.marketDataPayload(message));
+        object timestamp = this.matchEngineTimestamp(this.extend(new Dictionary<string, object>() {}, message, data));
+        object normalized = this.extend(new Dictionary<string, object>() {}, data, new Dictionary<string, object>() {
+            { "bids", this.normalizeMatchEngineLevels(this.safeList(data, "bids", new List<object>() {})) },
+            { "asks", this.normalizeMatchEngineLevels(this.safeList(data, "asks", new List<object>() {})) },
+        });
+        object snapshot = this.parseOrderBook(normalized, symbol, timestamp);
         object orderbook = null;
         if (!isTrue((inOp(this.orderbooks, symbol))))
         {
@@ -647,8 +926,7 @@ public partial class twofinance : Exchange
 
     public virtual void handleTradesMessage(object client, object message)
     {
-        object marketId = this.safeString2(message, "market", "symbol");
-        object market = this.safeMarket(marketId);
+        object market = this.marketFromMatchEngineMessage(message);
         object symbol = getValue(market, "symbol");
         object stored = this.safeValue(this.trades, symbol);
         if (isTrue(isEqual(stored, null)))
@@ -658,7 +936,18 @@ public partial class twofinance : Exchange
             ((IDictionary<string,object>)this.trades)[(string)symbol] = stored;
         }
         object data = this.marketDataPayload(message);
-        object trades = ((bool) isTrue(((data is IList<object>) || (data.GetType().IsGenericType && data.GetType().GetGenericTypeDefinition().IsAssignableFrom(typeof(List<>)))))) ? data : this.safeList2(data, "trades", "items", new List<object>() {data});
+        object isEvent = isTrue(isTrue(!isEqual(this.safeValue(message, "event_type"), null)) || isTrue(!isEqual(this.safeValue(message, "schema"), null))) || isTrue(isEqual(this.safeInteger(message, "type"), 8));
+        object trades = null;
+        if (isTrue(isEvent))
+        {
+            trades = new List<object>() {message};
+        } else if (isTrue(((data is IList<object>) || (data.GetType().IsGenericType && data.GetType().GetGenericTypeDefinition().IsAssignableFrom(typeof(List<>))))))
+        {
+            trades = data;
+        } else
+        {
+            trades = this.safeList2(data, "trades", "items", new List<object>() {data});
+        }
         object parsed = this.parseTrades(trades, market);
         for (object i = 0; isLessThan(i, getArrayLength(parsed)); postFixIncrement(ref i))
         {
@@ -666,12 +955,25 @@ public partial class twofinance : Exchange
         }
         object messageHash = add("trades:", getValue(market, "id"));
         client.resolve(stored, messageHash);
+        if (isTrue(isGreaterThan(getArrayLength(parsed), 0)))
+        {
+            object trade = this.safeValue(parsed, subtract(getArrayLength(parsed), 1));
+            object ticker = this.safeTicker(new Dictionary<string, object>() {
+                { "symbol", symbol },
+                { "timestamp", getValue(trade, "timestamp") },
+                { "datetime", getValue(trade, "datetime") },
+                { "last", getValue(trade, "price") },
+                { "close", getValue(trade, "price") },
+                { "info", message },
+            }, market);
+            ((IDictionary<string,object>)this.tickers)[(string)symbol] = ticker;
+            client.resolve(ticker, add("ticker:", getValue(market, "id")));
+        }
     }
 
     public virtual void handleTickerMessage(object client, object message)
     {
-        object marketId = this.safeString2(message, "market", "symbol");
-        object market = this.safeMarket(marketId);
+        object market = this.marketFromMatchEngineMessage(message);
         object data = this.marketDataPayload(message);
         object ticker = this.parseTicker(data, market);
         ((IDictionary<string,object>)this.tickers)[(string)getValue(market, "symbol")] = ticker;
@@ -688,7 +990,7 @@ public partial class twofinance : Exchange
             await this.loadMarkets();
             market = this.market(symbol);
         }
-        object response = await this.fetchWithRetry("privateGetApiV1ExchangeOrdersOrderId", this.extend(new Dictionary<string, object>() {
+        object response = await this.fetchWithRetry("privateGetApiV2ExchangeOrdersOrderId", this.extend(new Dictionary<string, object>() {
             { "order_id", id },
         }, parameters));
         return this.parseOrder(response, market);
@@ -713,7 +1015,7 @@ public partial class twofinance : Exchange
         {
             ((IDictionary<string,object>)request)["limit"] = limit;
         }
-        object response = await this.fetchWithRetry("privateGetApiV1ExchangeOrdersOpen", this.extend(request, parameters));
+        object response = await this.fetchWithRetry("privateGetApiV2ExchangeOrdersOpen", this.extend(request, parameters));
         object orders = this.safeList(response, "orders", response);
         return this.parseOrders(orders, market, since, limit);
     }
@@ -737,7 +1039,7 @@ public partial class twofinance : Exchange
         {
             ((IDictionary<string,object>)request)["limit"] = limit;
         }
-        object response = await this.fetchWithRetry("privateGetApiV1ExchangeOrdersClosed", this.extend(request, parameters));
+        object response = await this.fetchWithRetry("privateGetApiV2ExchangeOrdersClosed", this.extend(request, parameters));
         object orders = this.safeList(response, "orders", response);
         return this.parseOrders(orders, market, since, limit);
     }
@@ -761,7 +1063,7 @@ public partial class twofinance : Exchange
         {
             ((IDictionary<string,object>)request)["limit"] = limit;
         }
-        object response = await this.fetchWithRetry("privateGetApiV1ExchangeMyTrades", this.extend(request, parameters));
+        object response = await this.fetchWithRetry("privateGetApiV2ExchangeMyTrades", this.extend(request, parameters));
         object trades = this.safeList(response, "trades", response);
         return this.parseTrades(trades, market, since, limit);
     }
@@ -769,7 +1071,7 @@ public partial class twofinance : Exchange
     public async override Task<object> fetchBalance(object parameters = null)
     {
         parameters ??= new Dictionary<string, object>();
-        object response = await this.fetchWithRetry("privateGetApiV1ExchangeAccountBalance", parameters);
+        object response = await this.fetchWithRetry("privateGetApiV2ExchangeAccountBalance", parameters);
         object balances = this.safeValue2(response, "balances", "assets", response);
         object result = new Dictionary<string, object>() {
             { "info", response },
