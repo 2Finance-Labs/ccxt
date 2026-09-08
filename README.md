@@ -4,6 +4,27 @@
 
 A cryptocurrency trading API with more than 100 exchanges in JavaScript / TypeScript / Python / C# / PHP / Go / Java.
 
+## Integração 2Finance
+
+Este é o fork mantido pela 2Finance para conectores de exchanges e para o
+ecossistema de trading. É uma biblioteca multiplataforma: não publica uma porta
+nem uma interface web por conta própria.
+
+- **Instalar dependências:** `npm install` para o toolchain principal; cada
+  linguagem possui instruções na seção [Install](#install).
+- **Build principal:** `npm run build`.
+- **Build por linguagem:** `npm run go`, `npm run java` ou `npm run csharp`.
+- **Uso:** importe `ccxt` na linguagem escolhida, crie a exchange e invoque a
+  API unificada conforme os exemplos abaixo.
+- **Testes:** `npm run runtests`; testes live fazem chamadas externas e exigem
+  configuração explícita.
+- **Docker:** `docker compose run --rm ccxt`.
+
+Fork 2Finance: <https://github.com/2Finance-Labs/ccxt>. No ambiente integrado,
+o consumidor principal é o Hummingbot Runtime em
+`http://svc-2finance-hummingbot-runtime.2finance-local.svc.cluster.local:8000`. Índice local:
+[`../README.md`](../README.md).
+
 ### [Install](#install) · [Usage](#usage) · [Manual](https://github.com/ccxt/ccxt/wiki) · [FAQ](https://github.com/ccxt/ccxt/wiki/FAQ) · [Examples](https://github.com/ccxt/ccxt/tree/master/examples) · [Contributing](https://github.com/ccxt/ccxt/blob/master/CONTRIBUTING.md) · [Disclaimer](#disclaimer) · [Social](#social)
 
 The **CCXT** library is used to connect and trade with cryptocurrency exchanges worldwide. It provides quick access to market data for storage, analysis, visualization, indicator development, algorithmic trading, strategy backtesting, bot programming, and related software engineering.
