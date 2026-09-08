@@ -1,0 +1,22 @@
+{
+    "BTC": {
+        "id": "1",
+        "code": "BTC",
+        "precision": 1e-8,
+        "active": true,
+        "deposit": false,
+        "withdraw": false,
+        "networks": {},
+        "info": {}
+    },
+    "USDT": {
+        "id": "2",
+        "code": "USDT",
+        "precision": 0.000001,
+        "active": true,
+        "deposit": false,
+        "withdraw": false,
+        "networks": {},
+        "info": {}
+    }
+}

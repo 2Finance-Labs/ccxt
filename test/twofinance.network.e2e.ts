@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import twofinance from '../ts/src/twofinance.js';
-import { AuthenticationError } from '../ts/src/base/errors.js';
 
 const baseURL = process.env.TWO_FINANCE_CCXT_E2E_URL;
 if (!baseURL) {
@@ -16,12 +15,7 @@ const orderAmount = Number (process.env.TWO_FINANCE_CCXT_E2E_ORDER_AMOUNT || '0.
 const orderPrice = Number (process.env.TWO_FINANCE_CCXT_E2E_ORDER_PRICE || '50000');
 const apiKey = process.env.TWO_FINANCE_CCXT_E2E_API_KEY;
 const secret = process.env.TWO_FINANCE_CCXT_E2E_SECRET;
-const accountId = process.env.TWO_FINANCE_CCXT_E2E_ACCOUNT_ID;
-const walletIdValue = process.env.TWO_FINANCE_CCXT_E2E_WALLET_ID || accountId;
-const walletId = walletIdValue === undefined ? undefined : Number (walletIdValue);
-const symbolIdValue = process.env.TWO_FINANCE_CCXT_E2E_SYMBOL_ID;
-const symbolId = symbolIdValue === undefined ? undefined : Number (symbolIdValue);
-const credentialsConfigured = apiKey !== undefined && secret !== undefined && accountId !== undefined;
+const credentialsConfigured = apiKey !== undefined && secret !== undefined;
 
 const exchange = new twofinance ({
     apiKey,
@@ -36,11 +30,8 @@ const exchange = new twofinance ({
         } : undefined,
     },
     options: {
-        orderTransport: matchEngineWsURL ? 'websocket' : 'rest',
+        orderTransport: 'websocket',
         orderWsTimeout: 5000,
-        accountId,
-        walletId: Number.isSafeInteger (walletId) ? walletId : undefined,
-        symbolIds: Number.isSafeInteger (symbolId) ? { [marketSymbol]: symbolId } : {},
     },
 });
 exchange.fetchImplementation = fetch;
@@ -65,8 +56,8 @@ const markets = await exchange.fetchMarkets ();
 const selectedMarket = markets.find ((item) => item.symbol === marketSymbol);
 assert.ok (selectedMarket, `${marketSymbol} was not returned by fetchMarkets`);
 assert.equal (selectedMarket.active, true);
-assert.equal (selectedMarket.precision.amount, 6);
-assert.equal (selectedMarket.precision.price, 6);
+assert.equal (selectedMarket.precision.amount, 0.000001);
+assert.equal (selectedMarket.precision.price, 0.000001);
 
 const trades = await exchange.fetchTrades (marketSymbol);
 assert.ok (trades.every ((trade) => trade.symbol === marketSymbol));
@@ -87,10 +78,7 @@ assert.equal (initialOrderBook.symbol, marketSymbol);
 
 if (writeEnabled) {
     if (!credentialsConfigured) {
-        throw new Error ('write E2E requires explicit API key, secret and test account ID');
-    }
-    if (matchEngineWsURL && (!Number.isSafeInteger (walletId) || !Number.isSafeInteger (symbolId))) {
-        throw new Error ('Match Engine write E2E requires numeric TWO_FINANCE_CCXT_E2E_WALLET_ID and TWO_FINANCE_CCXT_E2E_SYMBOL_ID');
+        throw new Error ('write E2E requires an API key and secret limited to the test account and market');
     }
     const created = await exchange.createOrder (marketSymbol, 'limit', 'buy', orderAmount, orderPrice, { clientOrderId: 'network-e2e-client-1' });
     try {
@@ -144,6 +132,8 @@ if (credentialsConfigured && process.env.TWO_FINANCE_CCXT_E2E_TEST_REPLAY === 't
     const fixedTimestamp = Date.now () + 10000;
     (exchange as any).milliseconds = () => fixedTimestamp;
     await exchange.fetchBalance ();
-    await assert.rejects (() => exchange.fetchBalance (), AuthenticationError);
+    const firstTimestamp = exchange.options['lastRequestTimestamp'];
+    await exchange.fetchBalance ();
+    assert.equal (exchange.options['lastRequestTimestamp'], firstTimestamp + 1, 'the client must avoid nonce replay when the local clock does not advance');
     (exchange as any).milliseconds = originalMilliseconds;
 }

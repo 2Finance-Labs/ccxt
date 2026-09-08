@@ -1,0 +1,81 @@
+{
+    "exchange": "twofinance",
+    "skipKeys": ["X-2F-TIMESTAMP", "X-2F-SIGNATURE"],
+    "outputType": "json",
+    "apiKey": "test-key",
+    "secret": "test-secret",
+    "methods": {
+        "fetchCurrencies": [
+            {
+                "description": "currencies from Market Directory",
+                "method": "fetchCurrencies",
+                "url": "http://127.0.0.1:8080/api/v2/exchange/markets",
+                "input": []
+            }
+        ],
+        "fetchMarkets": [
+            {
+                "description": "canonical Market Directory",
+                "method": "fetchMarkets",
+                "url": "http://127.0.0.1:8080/api/v2/exchange/markets",
+                "input": []
+            }
+        ],
+        "fetchTicker": [
+            {
+                "description": "spot ticker",
+                "method": "fetchTicker",
+                "url": "http://127.0.0.1:8080/api/v2/exchange/markets/BTC%2FUSDT/ticker",
+                "input": ["BTC/USDT"]
+            }
+        ],
+        "fetchOrderBook": [
+            {
+                "description": "level-2 snapshot",
+                "method": "fetchOrderBook",
+                "url": "http://127.0.0.1:8080/api/v2/exchange/markets/BTC%2FUSDT/orderbook?limit=20",
+                "input": ["BTC/USDT", 20]
+            }
+        ],
+        "fetchTrades": [
+            {
+                "description": "paginated public trades",
+                "method": "fetchTrades",
+                "url": "http://127.0.0.1:8080/api/v2/exchange/markets/BTC%2FUSDT/trades?since=1760000000000&limit=50&from_id=trade-1",
+                "input": ["BTC/USDT", 1760000000000, 50, {"from_id": "trade-1"}]
+            }
+        ],
+        "fetchBalance": [
+            {
+                "description": "limited credential balance",
+                "method": "fetchBalance",
+                "url": "http://127.0.0.1:8080/api/v2/exchange/account/balance",
+                "input": []
+            }
+        ],
+        "fetchOrder": [
+            {
+                "description": "order by id",
+                "method": "fetchOrder",
+                "url": "http://127.0.0.1:8080/api/v2/exchange/orders/123",
+                "input": ["123", "BTC/USDT"]
+            }
+        ],
+        "fetchOpenOrders": [
+            {
+                "description": "open orders by symbol",
+                "method": "fetchOpenOrders",
+                "url": "http://127.0.0.1:8080/api/v2/exchange/orders/open?market=BTC%2FUSDT&since=1760000000000&limit=50",
+                "input": ["BTC/USDT", 1760000000000, 50]
+            }
+        ],
+        "fetchClosedOrders": [
+            {
+                "description": "closed orders by symbol",
+                "method": "fetchClosedOrders",
+                "url": "http://127.0.0.1:8080/api/v2/exchange/orders/closed?market=BTC%2FUSDT&since=1760000000000&limit=50",
+                "input": ["BTC/USDT", 1760000000000, 50]
+            }
+        ]
+    }
+}
