@@ -77,11 +77,11 @@ export default class twofinance extends Exchange {
                     'get': {
                         'api/v2/exchange/markets': 1,
                         'api/v2/exchange/market-directory': 1,
-                        'api/v2/exchange/markets/{market}': 1,
-                        'api/v2/exchange/markets/{market}/ticker': 1,
-                        'api/v2/exchange/markets/{market}/orderbook': 1,
-                        'api/v2/exchange/markets/{market}/trades': 1,
-                        'api/v2/exchange/markets/{market}/ohlcv': 1,
+                        'api/v2/exchange/markets/{base}/{quote}': 1,
+                        'api/v2/exchange/markets/{base}/{quote}/ticker': 1,
+                        'api/v2/exchange/markets/{base}/{quote}/orderbook': 1,
+                        'api/v2/exchange/markets/{base}/{quote}/trades': 1,
+                        'api/v2/exchange/markets/{base}/{quote}/ohlcv': 1,
                         'api/v2/exchange/time': 1,
                         'api/v2/exchange/status': 1,
                         'api/v2/exchange/audit/batches/{batch_id}': 1,
@@ -358,6 +358,33 @@ export default class twofinance extends Exchange {
     }
 
     /**
+     * @ignore
+     */
+    currentMarketRoutes (markets: Dict[]): Dict[] {
+        const result: Dict[] = [];
+        const marketIndexes: Dict = {};
+        for (let i = 0; i < markets.length; i++) {
+            const market = markets[i];
+            const marketId = this.safeString2 (market, 'market_id', 'id');
+            const existingIndex = this.safeInteger (marketIndexes, marketId);
+            if (existingIndex === undefined) {
+                marketIndexes[marketId] = result.length;
+                result.push (market);
+                continue;
+            }
+            const existing = result[existingIndex];
+            const active = this.safeBool (market, 'active', false);
+            const existingActive = this.safeBool (existing, 'active', false);
+            const routeEpoch = this.safeInteger (market, 'route_epoch', 0);
+            const existingRouteEpoch = this.safeInteger (existing, 'route_epoch', 0);
+            if ((active && !existingActive) || (active === existingActive && routeEpoch > existingRouteEpoch)) {
+                result[existingIndex] = market;
+            }
+        }
+        return result;
+    }
+
+    /**
      * @method
      * @name twofinance#fetchCurrencies
      * @description fetches currencies derived from the canonical Market Directory
@@ -367,7 +394,7 @@ export default class twofinance extends Exchange {
      */
     async fetchCurrencies (params = {}): Promise<Currencies> {
         const response = await this.requestWithRetry ('publicGetApiV2ExchangeMarketDirectory', params);
-        const markets = this.parseMarketDirectory (response);
+        const markets = this.currentMarketRoutes (this.parseMarketDirectory (response));
         const result: Currencies = {};
         for (let i = 0; i < markets.length; i++) {
             const rawMarket = markets[i];
@@ -627,7 +654,7 @@ export default class twofinance extends Exchange {
      */
     async fetchMarkets (params = {}): Promise<Market[]> {
         const response = await this.requestWithRetry ('publicGetApiV2ExchangeMarketDirectory', params);
-        const markets = this.parseMarketDirectory (response);
+        const markets = this.currentMarketRoutes (this.parseMarketDirectory (response));
         return this.parseMarkets (markets);
     }
 
@@ -688,7 +715,7 @@ export default class twofinance extends Exchange {
     async fetchTicker (symbol: string, params = {}): Promise<Ticker> {
         await this.loadMarkets ();
         const market = this.market (symbol);
-        const response = await this.requestWithRetry ('publicGetApiV2ExchangeMarketsMarketTicker', this.extend ({ 'market': this.encodeMarketId (market['id']) }, params));
+        const response = await this.requestWithRetry ('publicGetApiV2ExchangeMarketsBaseQuoteTicker', this.extend ({ 'base': market['base'], 'quote': market['quote'] }, params));
         return this.parseTicker (response, market);
     }
 
@@ -705,11 +732,11 @@ export default class twofinance extends Exchange {
     async fetchOrderBook (symbol: string, limit: Int = undefined, params = {}): Promise<OrderBook> {
         await this.loadMarkets ();
         const market = this.market (symbol);
-        const request: Dict = { 'market': this.encodeMarketId (market['id']) };
+        const request: Dict = { 'base': market['base'], 'quote': market['quote'] };
         if (limit !== undefined) {
             request['limit'] = limit;
         }
-        const response = await this.requestWithRetry ('publicGetApiV2ExchangeMarketsMarketOrderbook', this.extend (request, params));
+        const response = await this.requestWithRetry ('publicGetApiV2ExchangeMarketsBaseQuoteOrderbook', this.extend (request, params));
         const timestamp = this.safeInteger2 (response, 'timestamp_ms', 'timestamp');
         return this.parseOrderBook (response, market['symbol'], timestamp, 'bids', 'asks', 'price', 'amount');
     }
@@ -799,14 +826,14 @@ export default class twofinance extends Exchange {
     async fetchTrades (symbol: string, since: Int = undefined, limit: Int = undefined, params = {}): Promise<Trade[]> {
         await this.loadMarkets ();
         const market = this.market (symbol);
-        const request: Dict = { 'market': this.encodeMarketId (market['id']) };
+        const request: Dict = { 'base': market['base'], 'quote': market['quote'] };
         if (since !== undefined) {
             request['since'] = since;
         }
         if (limit !== undefined) {
             request['limit'] = limit;
         }
-        const response = await this.requestWithRetry ('publicGetApiV2ExchangeMarketsMarketTrades', this.extend (request, params));
+        const response = await this.requestWithRetry ('publicGetApiV2ExchangeMarketsBaseQuoteTrades', this.extend (request, params));
         const trades = this.safeList (response, 'trades', response);
         return this.parseTrades (trades, market, since, limit);
     }
@@ -852,7 +879,8 @@ export default class twofinance extends Exchange {
         await this.loadMarkets ();
         const market = this.market (symbol);
         const request: Dict = {
-            'market': this.encodeMarketId (market['id']),
+            'base': market['base'],
+            'quote': market['quote'],
             'timeframe': timeframe,
         };
         if (since !== undefined) {
@@ -866,7 +894,7 @@ export default class twofinance extends Exchange {
         if (until !== undefined) {
             request['until'] = until;
         }
-        const response = await this.requestWithRetry ('publicGetApiV2ExchangeMarketsMarketOhlcv', this.extend (request, params));
+        const response = await this.requestWithRetry ('publicGetApiV2ExchangeMarketsBaseQuoteOhlcv', this.extend (request, params));
         const candles = this.safeList2 (response, 'ohlcv', 'candles', response);
         return this.parseOHLCVs (candles, market, timeframe, since, limit);
     }

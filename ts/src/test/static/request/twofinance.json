@@ -25,7 +25,7 @@
             {
                 "description": "spot ticker",
                 "method": "fetchTicker",
-                "url": "https://network.2finance.io/api/v2/exchange/markets/BTC%2FUSDT/ticker",
+                "url": "https://network.2finance.io/api/v2/exchange/markets/BTC/USDT/ticker",
                 "input": ["BTC/USDT"]
             }
         ],
@@ -33,7 +33,7 @@
             {
                 "description": "level-2 snapshot",
                 "method": "fetchOrderBook",
-                "url": "https://network.2finance.io/api/v2/exchange/markets/BTC%2FUSDT/orderbook?limit=20",
+                "url": "https://network.2finance.io/api/v2/exchange/markets/BTC/USDT/orderbook?limit=20",
                 "input": ["BTC/USDT", 20]
             }
         ],
@@ -41,7 +41,7 @@
             {
                 "description": "paginated public trades",
                 "method": "fetchTrades",
-                "url": "https://network.2finance.io/api/v2/exchange/markets/BTC%2FUSDT/trades?since=1760000000000&limit=50&from_id=trade-1",
+                "url": "https://network.2finance.io/api/v2/exchange/markets/BTC/USDT/trades?since=1760000000000&limit=50&from_id=trade-1",
                 "input": ["BTC/USDT", 1760000000000, 50, {"from_id": "trade-1"}]
             }
         ],
@@ -89,7 +89,7 @@
             {
                 "description": "V3 projected candles",
                 "method": "fetchOHLCV",
-                "url": "https://network.2finance.io/api/v2/exchange/markets/BTC%2FUSDT/ohlcv?timeframe=1m&since=1760000000000&limit=50",
+                "url": "https://network.2finance.io/api/v2/exchange/markets/BTC/USDT/ohlcv?timeframe=1m&since=1760000000000&limit=50",
                 "input": ["BTC/USDT", "1m", 1760000000000, 50]
             }
         ],

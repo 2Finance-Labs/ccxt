@@ -42,6 +42,14 @@ assert.ok (wsAddress && typeof wsAddress === 'object');
 
 const directory = structuredClone (marketDirectory);
 directory.markets[0].endpoints.websocket = `ws://127.0.0.1:${wsAddress.port}/engines/engine-btc-usdt-01`;
+const retiredRoute = structuredClone (directory.markets[0]);
+retiredRoute.engine_id = 'engine-btc-usdt-retired';
+retiredRoute.route_epoch = 6;
+retiredRoute.status = 'retired';
+retiredRoute.active = false;
+retiredRoute.base_id = 'legacy-btc-id';
+retiredRoute.endpoints.websocket = `ws://127.0.0.1:${wsAddress.port}/engines/engine-btc-usdt-retired`;
+directory.markets.push (retiredRoute);
 
 let createRequest: any = undefined;
 let cancelRequest: any = undefined;
@@ -134,6 +142,9 @@ try {
     assert.equal (markets[0].symbol, 'BTC/USDT');
     assert.equal (markets[0].info.engine_id, 'engine-btc-usdt-01');
     assert.equal (Number (markets[0].info.route_epoch), 7);
+    assert.equal (markets.length, 1, 'retired routes must not create duplicate CCXT markets');
+    const currencies = await rest.fetchCurrencies ();
+    assert.equal (currencies.BTC.id, directory.markets[0].base_id, 'retired route metadata must not override the active currency');
 
     const created = await pro.createOrder ('BTC/USDT', 'limit', 'buy', 0.01, 64000, {
         clientOrderId: 'client-1',
