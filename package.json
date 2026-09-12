@@ -31,6 +31,7 @@
   },
   "readme": "README.md",
   "scripts": {
+    "test-twofinance-contract": "tsx test/twofinance.contract.ts",
     "instrument": "nyc instrument js/ jsInstrumented/",
     "nyc-coverage": "nyc --reporter=html --reporter=lcov --exclude='js/src/pro/**' --exclude='js/src/base/**' --exclude='js/src/test/**' --exclude='js/src/abstract/**' --exclude='js/src/static_dependencies' node jsInstrumented/src/test/tests.init.js --requestTests --responseTests",
     "coverage-js": "npm run instrument && npm run nyc-coverage && rm -rf jsInstrumented",

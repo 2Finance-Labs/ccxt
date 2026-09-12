@@ -1,0 +1,47 @@
+{
+    "exchange": "twofinance",
+    "skipKeys": [],
+    "methods": {
+        "fetchBalance": [
+            {
+                "description": "operational balance contract with all locked components",
+                "method": "fetchBalance",
+                "input": [],
+                "httpResponse": {
+                    "balances": {
+                        "BTC": {
+                            "account_id": "account-test",
+                            "engine_id": "engine-btc-usdt-01",
+                            "wallet_id": 9,
+                            "free": "0.99",
+                            "locked_orders": "0.01",
+                            "locked_withdraw": "0",
+                            "pending_settlement": "0",
+                            "total_operational": "1.00"
+                        }
+                    }
+                },
+                "parsedResponse": {
+                    "info": {
+                        "balances": {
+                            "BTC": {
+                                "account_id": "account-test",
+                                "engine_id": "engine-btc-usdt-01",
+                                "wallet_id": 9,
+                                "free": "0.99",
+                                "locked_orders": "0.01",
+                                "locked_withdraw": "0",
+                                "pending_settlement": "0",
+                                "total_operational": "1.00"
+                            }
+                        }
+                    },
+                    "BTC": { "free": 0.99, "used": 0.01, "total": 1 },
+                    "free": { "BTC": 0.99 },
+                    "used": { "BTC": 0.01 },
+                    "total": { "BTC": 1 }
+                }
+            }
+        ]
+    }
+}

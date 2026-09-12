@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import twofinance from '../ts/src/twofinance.js';
+import twofinance from '../ts/src/pro/twofinance.js';
 
 const baseURL = process.env.TWO_FINANCE_CCXT_E2E_URL;
 if (!baseURL) {
@@ -9,7 +9,6 @@ const marketSymbol = process.env.TWO_FINANCE_CCXT_E2E_MARKET;
 if (!marketSymbol) {
     throw new Error ('TWO_FINANCE_CCXT_E2E_MARKET is required');
 }
-const matchEngineWsURL = process.env.TWO_FINANCE_MATCH_ENGINE_WS_URL;
 const writeEnabled = process.env.TWO_FINANCE_CCXT_E2E_ENABLE_WRITES === 'true';
 const orderAmount = Number (process.env.TWO_FINANCE_CCXT_E2E_ORDER_AMOUNT || '0.1');
 const orderPrice = Number (process.env.TWO_FINANCE_CCXT_E2E_ORDER_PRICE || '50000');
@@ -25,13 +24,6 @@ const exchange = new twofinance ({
             public: baseURL,
             private: baseURL,
         },
-        ws: matchEngineWsURL ? {
-            private: matchEngineWsURL,
-        } : undefined,
-    },
-    options: {
-        orderTransport: 'websocket',
-        orderWsTimeout: 5000,
     },
 });
 exchange.fetchImplementation = fetch;

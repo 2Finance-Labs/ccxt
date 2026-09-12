@@ -33,7 +33,7 @@
             "route_epoch": 1,
             "endpoints": { "websocket": "wss://exchange.2finance.test/matchengine/spot-btc-usdt" },
             "capabilities": {
-                "order_types": ["LIMIT"],
+                "order_types": ["LIMIT", "MARKET"],
                 "time_in_force": ["GTC"],
                 "operations": ["ORDER_SUBMIT", "ORDER_CANCEL"]
             }

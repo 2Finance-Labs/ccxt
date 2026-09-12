@@ -1,0 +1,11 @@
+{
+  "createOrder": {
+    "request": { "client_order_id": "client-1", "idempotency_key": "idem-1", "market": "BTC/USDT", "type": "limit", "side": "buy", "amount": "0.01", "price": "64000", "time_in_force": "GTC" },
+    "response": { "order_id": "order-1", "client_order_id": "client-1", "market_id": "BTC/USDT", "type": "limit", "side": "buy", "amount": "0.01", "price": "64000", "filled": "0", "remaining": "0.01", "status": "open", "time_in_force": "GTC", "timestamp_ms": 1788696003000, "operation_id": "op-1", "correlation_id": "client-1" }
+  },
+  "cancelOrder": {
+    "request": { "client_order_id": "client-1", "idempotency_key": "idem-1-cancel", "market": "BTC/USDT" },
+    "response": { "order_id": "order-1", "client_order_id": "client-1", "market_id": "BTC/USDT", "type": "limit", "side": "buy", "amount": "0.01", "price": "64000", "filled": "0", "remaining": "0.01", "status": "canceled", "time_in_force": "GTC", "timestamp_ms": 1788696005000, "operation_id": "op-2", "correlation_id": "client-1" }
+  },
+  "balance": { "balances": { "BTC": { "account_id": "account-test", "engine_id": "engine-btc-usdt-01", "wallet_id": 9, "asset_id": 1, "decimals": 8, "free": "0.99", "locked_orders": "0.01", "locked_withdraw": "0", "pending_settlement": "0", "total_operational": "1.00", "sequence": 47 } } }
+}

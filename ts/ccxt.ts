@@ -226,6 +226,7 @@ import paradexPro from  './src/pro/paradex.js'
 import phemexPro from  './src/pro/phemex.js'
 import poloniexPro from  './src/pro/poloniex.js'
 import toobitPro from  './src/pro/toobit.js'
+import twofinancePro from  './src/pro/twofinance.js'
 import upbitPro from  './src/pro/upbit.js'
 import weexPro from  './src/pro/weex.js'
 import whitebitPro from  './src/pro/whitebit.js'
@@ -416,6 +417,7 @@ const pro = {
     'phemex':                 phemexPro,
     'poloniex':               poloniexPro,
     'toobit':                 toobitPro,
+    'twofinance':             twofinancePro,
     'upbit':                  upbitPro,
     'weex':                   weexPro,
     'whitebit':               whitebitPro,

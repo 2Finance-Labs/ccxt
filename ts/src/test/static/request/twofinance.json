@@ -9,7 +9,7 @@
             {
                 "description": "currencies from Market Directory",
                 "method": "fetchCurrencies",
-                "url": "http://127.0.0.1:8080/api/v2/exchange/markets",
+                "url": "https://network.2finance.io/api/v2/exchange/market-directory",
                 "input": []
             }
         ],
@@ -17,7 +17,7 @@
             {
                 "description": "canonical Market Directory",
                 "method": "fetchMarkets",
-                "url": "http://127.0.0.1:8080/api/v2/exchange/markets",
+                "url": "https://network.2finance.io/api/v2/exchange/market-directory",
                 "input": []
             }
         ],
@@ -25,7 +25,7 @@
             {
                 "description": "spot ticker",
                 "method": "fetchTicker",
-                "url": "http://127.0.0.1:8080/api/v2/exchange/markets/BTC%2FUSDT/ticker",
+                "url": "https://network.2finance.io/api/v2/exchange/markets/BTC%2FUSDT/ticker",
                 "input": ["BTC/USDT"]
             }
         ],
@@ -33,7 +33,7 @@
             {
                 "description": "level-2 snapshot",
                 "method": "fetchOrderBook",
-                "url": "http://127.0.0.1:8080/api/v2/exchange/markets/BTC%2FUSDT/orderbook?limit=20",
+                "url": "https://network.2finance.io/api/v2/exchange/markets/BTC%2FUSDT/orderbook?limit=20",
                 "input": ["BTC/USDT", 20]
             }
         ],
@@ -41,7 +41,7 @@
             {
                 "description": "paginated public trades",
                 "method": "fetchTrades",
-                "url": "http://127.0.0.1:8080/api/v2/exchange/markets/BTC%2FUSDT/trades?since=1760000000000&limit=50&from_id=trade-1",
+                "url": "https://network.2finance.io/api/v2/exchange/markets/BTC%2FUSDT/trades?since=1760000000000&limit=50&from_id=trade-1",
                 "input": ["BTC/USDT", 1760000000000, 50, {"from_id": "trade-1"}]
             }
         ],
@@ -49,7 +49,7 @@
             {
                 "description": "limited credential balance",
                 "method": "fetchBalance",
-                "url": "http://127.0.0.1:8080/api/v2/exchange/account/balance",
+                "url": "https://network.2finance.io/api/v2/exchange/account/balance",
                 "input": []
             }
         ],
@@ -57,7 +57,7 @@
             {
                 "description": "order by id",
                 "method": "fetchOrder",
-                "url": "http://127.0.0.1:8080/api/v2/exchange/orders/123",
+                "url": "https://network.2finance.io/api/v2/exchange/orders/123",
                 "input": ["123", "BTC/USDT"]
             }
         ],
@@ -65,7 +65,7 @@
             {
                 "description": "open orders by symbol",
                 "method": "fetchOpenOrders",
-                "url": "http://127.0.0.1:8080/api/v2/exchange/orders/open?market=BTC%2FUSDT&since=1760000000000&limit=50",
+                "url": "https://network.2finance.io/api/v2/exchange/orders/open?market=BTC%2FUSDT&since=1760000000000&limit=50",
                 "input": ["BTC/USDT", 1760000000000, 50]
             }
         ],
@@ -73,8 +73,49 @@
             {
                 "description": "closed orders by symbol",
                 "method": "fetchClosedOrders",
-                "url": "http://127.0.0.1:8080/api/v2/exchange/orders/closed?market=BTC%2FUSDT&since=1760000000000&limit=50",
+                "url": "https://network.2finance.io/api/v2/exchange/orders/closed?market=BTC%2FUSDT&since=1760000000000&limit=50",
                 "input": ["BTC/USDT", 1760000000000, 50]
+            }
+        ],
+        "fetchMyTrades": [
+            {
+                "description": "account trades with cursor",
+                "method": "fetchMyTrades",
+                "url": "https://network.2finance.io/api/v2/exchange/my/trades?market=BTC%2FUSDT&since=1760000000000&limit=50&from_id=trade-1",
+                "input": ["BTC/USDT", 1760000000000, 50, {"from_id": "trade-1"}]
+            }
+        ],
+        "fetchOHLCV": [
+            {
+                "description": "V3 projected candles",
+                "method": "fetchOHLCV",
+                "url": "https://network.2finance.io/api/v2/exchange/markets/BTC%2FUSDT/ohlcv?timeframe=1m&since=1760000000000&limit=50",
+                "input": ["BTC/USDT", "1m", 1760000000000, 50]
+            }
+        ],
+        "createOrder": [
+            {
+                "description": "idempotent authenticated limit order",
+                "method": "createOrder",
+                "url": "https://network.2finance.io/api/v2/exchange/orders",
+                "input": ["BTC/USDT", "limit", "buy", 0.01, 64000, {"clientOrderId": "client-1", "idempotencyKey": "idem-1"}],
+                "output": "{\"client_order_id\":\"client-1\",\"idempotency_key\":\"idem-1\",\"market\":\"BTC/USDT\",\"type\":\"limit\",\"side\":\"buy\",\"amount\":\"0.01\",\"price\":\"64000\",\"time_in_force\":\"GTC\"}"
+            },
+            {
+                "description": "idempotent authenticated market order omits limit price",
+                "method": "createOrder",
+                "url": "https://network.2finance.io/api/v2/exchange/orders",
+                "input": ["BTC/USDT", "market", "sell", 0.01, null, {"clientOrderId": "client-market-1", "idempotencyKey": "idem-market-1"}],
+                "output": "{\"client_order_id\":\"client-market-1\",\"idempotency_key\":\"idem-market-1\",\"market\":\"BTC/USDT\",\"type\":\"market\",\"side\":\"sell\",\"amount\":\"0.01\",\"time_in_force\":\"GTC\"}"
+            }
+        ],
+        "cancelOrder": [
+            {
+                "description": "idempotent authenticated cancel",
+                "method": "cancelOrder",
+                "url": "https://network.2finance.io/api/v2/exchange/orders/order-1",
+                "input": ["order-1", "BTC/USDT", {"clientOrderId": "client-1", "idempotencyKey": "idem-1-cancel"}],
+                "output": "{\"client_order_id\":\"client-1\",\"idempotency_key\":\"idem-1-cancel\",\"market\":\"BTC/USDT\"}"
             }
         ]
     }
