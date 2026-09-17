@@ -1,3 +1,7 @@
+<!-- 2finance-hub:start -->
+> **Ecossistema 2Finance:** comece pela [arquitetura central](../2finance-docs/standard/docs/architecture/system-overview.mdx), consulte [este componente no mapa](../2finance-docs/standard/docs/architecture/repository-map.md#2finance-ccxt) e acompanhe o [plano master](../2finance-docs/standard/plans/PLAN-2FINANCE-0001-master.md). A documentação interna deste repositório continua sendo sua fonte de implementação. Mudanças de contratos, dependências ou planos devem ser reconciliadas no hub.
+<!-- 2finance-hub:end -->
+
 # CCXT – CryptoCurrency eXchange Trading Library
 
 [![NPM Downloads](https://img.shields.io/npm/dy/ccxt.svg)](https://www.npmjs.com/package/ccxt) [![npm](https://img.shields.io/npm/v/ccxt.svg)](https://npmjs.com/package/ccxt) [![PyPI](https://img.shields.io/pypi/v/ccxt.svg)](https://pypi.python.org/pypi/ccxt) [![NuGet version](https://img.shields.io/nuget/v/ccxt)](https://www.nuget.org/packages/ccxt) [![GoDoc](https://pkg.go.dev/badge/github.com/ccxt/ccxt/go/v4?utm_source=godoc)](https://godoc.org/github.com/ccxt/ccxt/go/v4) [![Mvn](https://badges.mvnrepository.com/badge/io.github.ccxt/ccxt/badge.svg?label=Mvn)](https://mvnrepository.com/artifact/io.github.ccxt/ccxt) [![Discord](https://img.shields.io/discord/690203284119617602?logo=discord&logoColor=white)](https://discord.gg/ccxt) [![Supported Exchanges](https://img.shields.io/badge/exchanges-106-blue.svg)](https://github.com/ccxt/ccxt/wiki/Exchange-Markets) [![Follow CCXT at x.com](https://img.shields.io/twitter/follow/ccxt_official.svg?style=social&label=CCXT)](https://x.com/ccxt_official)
@@ -23,7 +27,7 @@ nem uma interface web por conta própria.
 Fork 2Finance: <https://github.com/2Finance-Labs/ccxt>. No ambiente integrado,
 o consumidor principal é o Hummingbot Runtime em
 `http://svc-2finance-hummingbot-runtime.2finance-local.svc.cluster.local:8000`. Índice local:
-[`../README.md`](../README.md).
+[`../README.md`](../2finance-docs/standard/docs/architecture/repository-map.md#2finance-ccxt).
 
 ### [Install](#install) · [Usage](#usage) · [Manual](https://github.com/ccxt/ccxt/wiki) · [FAQ](https://github.com/ccxt/ccxt/wiki/FAQ) · [Examples](https://github.com/ccxt/ccxt/tree/master/examples) · [Contributing](https://github.com/ccxt/ccxt/blob/master/CONTRIBUTING.md) · [Disclaimer](#disclaimer) · [Social](#social)
 
